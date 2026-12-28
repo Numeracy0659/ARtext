@@ -27,6 +27,8 @@ PROTOCOL = "2025-06-18"
 SUPPORTED = {"2024-11-05", "2025-03-26", "2025-06-18"}
 SESSIONS: dict[str, dict] = {}
 LOCK = threading.Lock()
+SESSION_TTL = 1800      # idle seconds before a session is dropped
+SESSION_MAX = 512       # hard cap so a hostile client cannot grow the dict freely
 
 TOOLS = [
     {"name": "echo", "description": "echo back the arguments",
@@ -79,7 +81,12 @@ class Handler(BaseHTTPRequestHandler):
         if not sid:
             return None
         with LOCK:
-            return SESSIONS.get(sid)
+            sess = SESSIONS.get(sid)
+            if sess and time.time() - sess["seen"] <= SESSION_TTL:
+                sess["seen"] = time.time()
+                return sess
+            SESSIONS.pop(sid, None)
+            return None
 
     def _stream(self, rid, steps, delay):
         """The POST response itself is the event stream, which is what a quick
@@ -154,8 +161,13 @@ class Handler(BaseHTTPRequestHandler):
             sid = secrets.token_urlsafe(18)
             wanted = params.get("protocolVersion")
             version = wanted if wanted in SUPPORTED else PROTOCOL
+            now = time.time()
             with LOCK:
-                SESSIONS[sid] = {"version": version, "client": params.get("clientInfo")}
+                for stale in [k for k, v in SESSIONS.items() if now - v["seen"] > SESSION_TTL]:
+                    SESSIONS.pop(stale, None)
+                if len(SESSIONS) >= SESSION_MAX:
+                    SESSIONS.pop(min(SESSIONS, key=lambda k: SESSIONS[k]["seen"]), None)
+                SESSIONS[sid] = {"version": version, "client": params.get("clientInfo"), "seen": now}
             log(f"initialize from {params.get('clientInfo')} -> {sid[:8]}… ({version})")
             return self._json({"jsonrpc": "2.0", "id": rid, "result": {
                 "protocolVersion": version,
