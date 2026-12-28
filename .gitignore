@@ -1,0 +1,10 @@
+.openhands/
+.cloudflare/
+
+# credentials
+*.pem
+*.key
+.env
+.env.*
+CLOUDFLARE-TOKEN.txt
+ARTEX-CF-ACCESS.md

@@ -1,0 +1,65 @@
+name: mcp-fleet
+
+# On-demand MCP fleet. Endpoints are permanent:
+#   https://mmcp.second-brain-minop1098.workers.dev/f/<member>/mcp
+# Dispatch this workflow to bring the backend online; stop it to take it down.
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "how long to keep the fleet up (max 350)"
+        default: "120"
+      only:
+        description: "comma-separated subset of manifest names (blank = all enabled)"
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: mcp-fleet
+  cancel-in-progress: false
+
+jobs:
+  fleet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: install tooling
+        run: |
+          set -euo pipefail
+          pip install --quiet pyyaml
+          curl -fsSL -o /tmp/cloudflared \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x /tmp/cloudflared
+          sudo install -m755 /tmp/cloudflared /usr/local/bin/cloudflared
+          if curl -fsSL "https://caddyserver.com/api/download?os=linux&arch=amd64" -o /tmp/caddy.tgz; then
+            tar -xzf /tmp/caddy.tgz -C /tmp caddy && sudo install -m755 /tmp/caddy /usr/local/bin/caddy
+          fi
+          command -v caddy || sudo apt-get install -y caddy
+          cloudflared --version
+          caddy version
+
+      - name: run fleet
+        env:
+          WORKER: https://mmcp.second-brain-minop1098.workers.dev
+          PROXY_KEY: ${{ secrets.MMCP_PROXY_KEY }}
+          MINUTES: ${{ inputs.minutes }}
+          ONLY: ${{ inputs.only }}
+        run: bash fleet/run.sh
+
+      - name: fleet logs
+        if: always()
+        run: |
+          for f in /tmp/fleet/*.log; do
+            [ -f "$f" ] || continue
+            echo "=== $f ==="
+            tail -40 "$f"
+          done

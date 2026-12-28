@@ -1,0 +1,29 @@
+# Fleet manifest — single source of truth for what runs in the job.
+# Ports are port_base + index over enabled servers, in manifest order.
+# cmd may use {port}; each server must listen on 127.0.0.1:{port}.
+#
+# Enable only what is authorized for the engagement in front of you.
+
+port_base: 8100
+
+servers:
+  - name: smoke
+    enabled: true
+    transport: http
+    health: /health
+    cmd: python3 fleet/smoke_server.py --port {port}
+
+  # --- templates: flip enabled: true and supply a real command ---
+  - name: nmap
+    enabled: false
+    transport: http
+    health: /health
+    # e.g. a vendored Go binary in fleet/bin/, or a stdio server via supergateway:
+    #   supergateway --stdio "npx -y <pkg>@<version>" --port {port}
+    cmd: ./fleet/bin/nmap-mcp --port {port}
+
+  - name: ffuf
+    enabled: false
+    transport: http
+    health: /health
+    cmd: ./fleet/bin/ffuf-mcp --port {port}
