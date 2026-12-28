@@ -29,8 +29,35 @@ def rpc(worker, key, name, method, timeout=20):
         return 0, str(e)
 
 
+def post_sse_check(worker, key, name, steps=5, delay=0.5, timeout=30):
+    """Streamable HTTP: the POST response is the event stream.
+
+    Quick tunnels buffer GET streams by design, so this is the transport that
+    can actually deliver progress in real time through one.
+    """
+    body = json.dumps({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                       "params": {"name": "smoke_stream",
+                                  "arguments": {"steps": steps, "delay": delay}}}).encode()
+    req = urllib.request.Request(
+        f"{worker}/f/{name}/mcp", data=body, method="POST",
+        headers={"X-Proxy-Key": key, "Content-Type": "application/json",
+                 "User-Agent": UA, "Accept": "text/event-stream"})
+    start = time.time()
+    stamps = []
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            if "text/event-stream" not in (r.headers.get("content-type") or ""):
+                return stamps, f"unexpected content-type {r.headers.get('content-type')}"
+            for line in r:
+                if line.startswith(b"data:"):
+                    stamps.append(round(time.time() - start, 2))
+    except Exception as e:
+        return stamps, str(e)[:80]
+    return stamps, ""
+
+
 def sse_check(worker, key, name, timeout=12):
-    """Count events and total elapsed time: streaming should arrive spread out."""
+    """Legacy GET stream. Expected to arrive in one burst on a quick tunnel."""
     req = urllib.request.Request(f"{worker}/f/{name}/sse",
                                  headers={"X-Proxy-Key": key, "User-Agent": UA,
                                           "Accept": "text/event-stream"})
@@ -76,10 +103,17 @@ def main():
         print(f"{name:<14} {status:<8} {summary}")
 
     if names:
+        stamps, err = post_sse_check(args.worker, args.key, names[0])
+        spread = (stamps[-1] - stamps[0]) if len(stamps) > 1 else 0
+        verdict = "STREAMING" if spread > 0.5 else ("no events" if not stamps else "BUFFERED")
+        print(f"\nPOST-SSE via {names[0]} (streamable HTTP): {len(stamps)} events at {stamps}"
+              f" -> spread {spread}s -> {verdict}{(' [' + err + ']') if err else ''}")
+
         stamps = sse_check(args.worker, args.key, names[0])
         spread = (stamps[-1] - stamps[0]) if len(stamps) > 1 else 0
         verdict = "STREAMING" if spread > 0.5 else "BUFFERED or unavailable"
-        print(f"\nSSE via {names[0]}: events at {stamps} -> spread {spread}s -> {verdict}")
+        print(f"GET-SSE  via {names[0]} (legacy transport): events at {stamps}"
+              f" -> spread {spread}s -> {verdict}")
 
 
 if __name__ == "__main__":

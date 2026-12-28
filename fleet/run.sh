@@ -31,19 +31,44 @@ register() {
     -d "{\"host\":\"$HOST\"}" "$WORKER/f/_register" >/dev/null
 }
 
+resolves() {
+  python3 -c 'import socket,sys; socket.gethostbyname(sys.argv[1])' "$1" 2>/dev/null
+}
+
+# A quick tunnel can register successfully and still be assigned a hostname that
+# is NXDOMAIN for minutes or forever (cloudflared#1835); registering that name is
+# what produces 530/1016 at the edge. Only publish a name that actually resolves.
 start_tunnel() {
-  cloudflared tunnel --url http://127.0.0.1:8080 --no-autoupdate > "$LOG/tunnel.log" 2>&1 &
-  TUNNEL_PID=$!
-  HOST=""
-  for _ in $(seq 1 60); do
-    HOST=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG/tunnel.log" | head -1 | sed 's#https://##' || true)
-    [ -n "$HOST" ] && break
-    kill -0 "$TUNNEL_PID" 2>/dev/null || break
-    sleep 1
+  local attempt
+  for attempt in 1 2 3; do
+    cloudflared tunnel --url http://127.0.0.1:8080 --no-autoupdate > "$LOG/tunnel.log" 2>&1 &
+    TUNNEL_PID=$!
+    HOST=""
+    for _ in $(seq 1 60); do
+      HOST=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG/tunnel.log" | head -1 | sed 's#https://##' || true)
+      [ -n "$HOST" ] && break
+      kill -0 "$TUNNEL_PID" 2>/dev/null || break
+      sleep 1
+    done
+    if [ -z "$HOST" ]; then
+      echo "tunnel: no hostname assigned (attempt $attempt)"
+    else
+      echo "tunnel: $HOST assigned (attempt $attempt)"
+      for _ in $(seq 1 24); do
+        if resolves "$HOST"; then
+          echo "tunnel: $HOST resolves in DNS"
+          register
+          return 0
+        fi
+        sleep 5
+      done
+      echo "tunnel: $HOST never resolved, discarding it for a fresh name"
+    fi
+    kill "$TUNNEL_PID" 2>/dev/null || true
+    wait "$TUNNEL_PID" 2>/dev/null || true
+    sleep 10
   done
-  [ -n "$HOST" ] || return 1
-  echo "tunnel: $HOST"
-  register
+  return 1
 }
 
 python3 fleet/fleet.py --manifest fleet/servers.yaml --only "$ONLY" --log "$LOG" &
@@ -92,7 +117,12 @@ while [ "$SECONDS" -lt "$END" ]; do
     echo "watchdog: tunnel died, restarting"
     start_tunnel || echo "watchdog: tunnel restart failed, will retry"
   elif [ $((TICK % 10)) -eq 0 ]; then
-    register && echo "heartbeat: alias refreshed for $HOST" || echo "heartbeat: refresh failed"
+    if resolves "$HOST"; then
+      register && echo "heartbeat: alias refreshed for $HOST" || echo "heartbeat: refresh failed"
+    else
+      echo "watchdog: $HOST stopped resolving, replacing the tunnel"
+      kill "$TUNNEL_PID" 2>/dev/null || true
+    fi
   fi
 done
 
