@@ -15,6 +15,9 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}}},
     {"name": "smoke_whoami", "description": "report the fleet member name",
      "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "smoke_stream", "description": "emit progress notifications, then a result",
+     "inputSchema": {"type": "object", "properties": {
+         "steps": {"type": "integer"}, "delay": {"type": "number"}}}},
 ]
 
 
@@ -55,6 +58,39 @@ class Handler(BaseHTTPRequestHandler):
             return
         return self._json({"ok": False, "error": "not found"}, 404)
 
+    def _start_stream(self):
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.send_header("cache-control", "no-cache")
+        self.send_header("transfer-encoding", "chunked")
+        self.end_headers()
+
+    def _chunk(self, obj):
+        payload = ("event: message\ndata: " + json.dumps(obj) + "\n\n").encode()
+        self.wfile.write(f"{len(payload):X}\r\n".encode() + payload + b"\r\n")
+        self.wfile.flush()
+
+    def _stream_call(self, rid, steps, delay):
+        """Streamable HTTP: the POST response itself is the event stream.
+
+        Quick tunnels buffer GET streams as a demo guardrail, but they forward
+        POST bodies and responses in real time, which is why MCP's current
+        transport is POST-first.
+        """
+        self._start_stream()
+        try:
+            for i in range(steps):
+                self._chunk({"jsonrpc": "2.0", "method": "notifications/progress",
+                             "params": {"progressToken": rid, "progress": i + 1,
+                                        "total": steps, "t": round(time.time(), 3)}})
+                time.sleep(delay)
+            self._chunk({"jsonrpc": "2.0", "id": rid, "result": {"content": [
+                {"type": "text", "text": json.dumps({"steps": steps, "delay": delay})}]}})
+        finally:
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+            self.close_connection = True
+
     def do_POST(self):
         length = int(self.headers.get("content-length") or 0)
         try:
@@ -80,6 +116,9 @@ class Handler(BaseHTTPRequestHandler):
                                        "text": json.dumps(params.get("arguments") or {})}]}
             elif name == "smoke_whoami":
                 result = {"content": [{"type": "text", "text": "smoke-mcp in fleet"}]}
+            elif name == "smoke_stream":
+                a = params.get("arguments") or {}
+                return self._stream_call(rid, int(a.get("steps", 6)), float(a.get("delay", 0.5)))
             else:
                 return self._json({"jsonrpc": "2.0", "id": rid,
                                    "error": {"code": -32602, "message": "unknown tool"}}, 200)
