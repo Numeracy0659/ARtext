@@ -5,6 +5,7 @@ flush_interval -1 disables buffering so text/event-stream (MCP) passes through
 without being held until the response completes.
 """
 import argparse
+import os
 
 import yaml
 
@@ -21,19 +22,29 @@ def main():
     base = int(manifest.get("port_base", 8100))
     only = [s.strip() for s in args.only.split(",") if s.strip()]
 
-    lines = ["{", "\tauto_https off", "\tadmin off", "}", "", f"{args.listen} {{",
-             "\thandle /health {", '\t\trespond "ok" 200', "\t}"]
+    token = os.environ.get("FLEET_TOKEN", "")
+    lines = ["{", "\tauto_https off", "\tadmin off", "}", "", f"{args.listen} {{"]
+    if token:
+        # The tunnel hostname is public and appears in the job log, so the
+        # worker is the only intended way in: it sets this header, and nothing
+        # else can. Without a token the generator stays open, which is only
+        # safe for a local run.
+        lines += [f"\t@fleet header X-Fleet-Auth {token}",
+                  "\thandle @fleet {"]
+    lines += ["\t\thandle /health {", '\t\t\trespond "ok" 200', "\t\t}"]
     for idx, spec in enumerate([s for s in manifest.get("servers", []) if s.get("enabled", True)]):
         if only and spec["name"] not in only:
             continue
         port = base + idx
         lines += [
-            f"\thandle_path /{spec['name']}/* {{",
-            f"\t\treverse_proxy 127.0.0.1:{port} {{",
-            "\t\t\tflush_interval -1",
+            f"\t\thandle_path /{spec['name']}/* {{",
+            f"\t\t\treverse_proxy 127.0.0.1:{port} {{",
+            "\t\t\t\tflush_interval -1",
+            "\t\t\t}",
             "\t\t}",
-            "\t}",
         ]
+    if token:
+        lines += ["\t}", '\trespond "forbidden" 403']
     lines.append("}")
 
     open(args.out, "w").write("\n".join(lines) + "\n")

@@ -84,11 +84,11 @@ for _ in $(seq 1 90); do
 done
 [ -f "$LOG/ready" ] || { echo "timeout waiting for fleet"; exit 1; }
 
-python3 fleet/gen_caddy.py --manifest fleet/servers.yaml --only "$ONLY" --out "$LOG/Caddyfile"
+FLEET_TOKEN="$PROXY_KEY" python3 fleet/gen_caddy.py --manifest fleet/servers.yaml --only "$ONLY" --out "$LOG/Caddyfile"
 caddy run --config "$LOG/Caddyfile" --adapter caddyfile > "$LOG/caddy.log" 2>&1 &
 CADDY_PID=$!
 for _ in $(seq 1 30); do
-  curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1 && break
+  curl -fsS -H "X-Fleet-Auth: $PROXY_KEY" http://127.0.0.1:8080/health >/dev/null 2>&1 && break
   sleep 1
 done
 

@@ -46,12 +46,15 @@ async function authState(req, env) {
   return { viaAuth, ok: viaHeader || viaAuth, configured: true };
 }
 
-async function proxy(req, host, path, viaAuth) {
+async function proxy(req, host, path, viaAuth, fleetToken) {
   const headers = new Headers(req.headers);
   headers.delete("host");
   headers.delete("x-proxy-key");
   if (viaAuth && !req.headers.get("x-api-key")) headers.delete("authorization");
   headers.set("host", host);
+  // The tunnel hostname is public, so Caddy refuses requests that do not carry
+  // this. It is what makes the worker, not the hostname, the way in.
+  if (fleetToken) headers.set("x-fleet-auth", fleetToken);
   // A retry cannot replay a consumed stream, so buffer the request body.
   const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
   let upstream = null;
@@ -142,7 +145,7 @@ export default {
 
       const host = await env.FLEET.get(FLEET_KEY);
       if (!host) return json({ ok: false, error: "fleet offline" }, 503);
-      return proxy(req, host, "/" + url.pathname.slice(3) + url.search, a.viaAuth);
+      return proxy(req, host, "/" + url.pathname.slice(3) + url.search, a.viaAuth, env.PROXY_KEY);
     }
 
     if (!url.pathname.startsWith("/p/")) {
@@ -155,6 +158,6 @@ export default {
     const path = rest.slice(host.length) || "/";
     if (!hostAllowed(host)) return json({ ok: false, error: "host not allowed", host }, 403);
 
-    return proxy(req, host, path, a.viaAuth);
+    return proxy(req, host, path, a.viaAuth, env.PROXY_KEY);
   },
 };
