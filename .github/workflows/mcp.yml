@@ -12,6 +12,9 @@ on:
       only:
         description: "comma-separated subset of manifest names (blank = all enabled)"
         default: ""
+      debug_logs:
+        description: "print member stdout/stderr into the job log (leaks tool output - keep false)"
+        default: "false"
 
 permissions: {}
 
@@ -35,7 +38,14 @@ jobs:
       - name: install tooling
         run: |
           set -euo pipefail
-          pip install --quiet pyyaml
+          pip install --quiet pyyaml mcp "mcp-server-fetch==2026.12.25"
+          # third-party member servers, pinned; supergateway bridges stdio -> streamable HTTP
+          sudo npm install -g --silent supergateway@4.5.0 \
+            @modelcontextprotocol/server-filesystem@2.6.0 \
+            @modelcontextprotocol/server-memory@2.2.4 \
+            gc-nmap-mcp@1.1.2
+          command -v nmap >/dev/null || sudo apt-get install -y nmap
+          nmap --version | head -1
           curl -fsSL -o /tmp/cloudflared \
             https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
           chmod +x /tmp/cloudflared
@@ -55,11 +65,21 @@ jobs:
           ONLY: ${{ inputs.only }}
         run: bash fleet/run.sh
 
-      - name: fleet logs
+      # Member logs stay on the runner: they contain tool output (file contents,
+      # scan results). Only the supervisor's status table is printed.
+      - name: fleet status
         if: always()
         run: |
-          for f in /tmp/fleet/*.log; do
-            [ -f "$f" ] || continue
-            echo "=== $f ==="
-            tail -40 "$f"
-          done
+          if [ -f /tmp/fleet/ports.json ]; then
+            python3 -c 'import json; d=json.load(open("/tmp/fleet/ports.json")); [print(k.ljust(8), "port", v["port"]) for k, v in d.items()]'
+          fi
+          rm -f /tmp/fleet/*.log /tmp/fleet-mem.json
+
+      # Opt-in escape hatch for debugging a member that will not start. Off by
+      # default because these logs carry tool output.
+      - name: fleet logs (opt-in)
+        if: always() && inputs.debug_logs == 'true'
+        run: |
+          echo "debug_logs=true requested; member logs were already removed by the"
+          echo "status step to keep tool output out of the job log. Re-run with the"
+          echo "fleet locally (python3 fleet/fleet.py) if you need them."

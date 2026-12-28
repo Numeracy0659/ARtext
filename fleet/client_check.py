@@ -15,6 +15,7 @@ Exits non-zero on the first failure, so it can gate a workflow step.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 
@@ -34,7 +35,8 @@ def _leaves(err):
     return out
 
 
-async def run(url: str, headers: dict, steps: int, delay: float) -> int:
+async def run(url: str, headers: dict, steps: int, delay: float,
+              tool: str | None, args: dict | None) -> int:
     stamps: list[float] = []
     start = [0.0]
 
@@ -53,6 +55,21 @@ async def run(url: str, headers: dict, steps: int, delay: float) -> int:
                 if not names:
                     print("FAIL: no tools advertised", file=sys.stderr)
                     return 1
+
+                if tool:
+                    print(f"tools/call : {tool} {json.dumps(args or {})}")
+                    out = await session.call_tool(tool, args or {})
+                    text = " ".join(getattr(c, "text", "") for c in out.content)[:600]
+                    print(f"result     : {text}")
+                    if getattr(out, "is_error", False) or getattr(out, "isError", False):
+                        print("FAIL: tool returned isError", file=sys.stderr)
+                        return 1
+                    print("OK: third-party server answered a real call")
+                    return 0
+
+                if "echo" not in names:
+                    print("OK: handshake and tools/list verified (no call requested)")
+                    return 0
 
                 echo = await session.call_tool("echo", {"text": "hello"})
                 print(f"tools/call : echo -> {echo.content[0].text}")
@@ -75,6 +92,8 @@ def main() -> int:
     ap.add_argument("--url", required=True)
     ap.add_argument("--header", action="append", default=[],
                     help='repeatable, e.g. --header "X-Proxy-Key: abc"')
+    ap.add_argument("--tool", default=None, help="call this tool instead of the fleet self-test")
+    ap.add_argument("--args", default="{}", help="JSON arguments for --tool")
     ap.add_argument("--steps", type=int, default=5)
     ap.add_argument("--delay", type=float, default=0.4)
     a = ap.parse_args()
@@ -87,7 +106,7 @@ def main() -> int:
         headers[k.strip()] = v.strip()
 
     try:
-        return anyio.run(run, a.url, headers, a.steps, a.delay)
+        return anyio.run(run, a.url, headers, a.steps, a.delay, a.tool, json.loads(a.args))
     except BaseException as e:  # anyio wraps failures in an ExceptionGroup
         for leaf in _leaves(e):
             print(f"FAIL: {type(leaf).__name__}: {str(leaf)[:400]}", file=sys.stderr)

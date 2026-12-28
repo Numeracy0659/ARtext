@@ -7,33 +7,60 @@
 port_base: 8100
 
 servers:
-  # Spec-shaped MCP server (initialize + session id + streaming). This is the
-  # member to point real clients at.
+  # Spec-shaped MCP server (initialize + session id + streaming). Self-test canary:
+  # its echo/progress tools are what fleet/client_check.py exercises.
   - name: core
     enabled: true
     transport: http
     health: /health
     cmd: python3 fleet/mcp_server.py --port {port}
 
-  # Legacy GET-SSE demo, kept because it shows the transport difference the
-  # doctor reports (GET buffered vs POST streaming on a quick tunnel).
-  - name: smoke
+  # nmap 7.x behind a stdio server. NMAP_PATH is required by gc-nmap-mcp.
+  - name: nmap
     enabled: true
+    transport: http
+    pkg: gc-nmap-mcp@1.1.2
+    cmd: >-
+      env NMAP_PATH=/usr/bin/nmap supergateway
+      --stdio "gc-nmap"
+      --port {port} --host 127.0.0.1 --outputTransport streamableHttp
+
+  # Official filesystem server, confined to /tmp/fleet-fs (created by run.sh).
+  - name: fs
+    enabled: true
+    transport: http
+    pkg: "@modelcontextprotocol/server-filesystem@2.6.0"
+    cmd: >-
+      supergateway
+      --stdio "mcp-server-filesystem /tmp/fleet-fs"
+      --port {port} --host 127.0.0.1 --outputTransport streamableHttp
+
+  # Official knowledge-graph memory server, state in a job-local file.
+  - name: mem
+    enabled: true
+    transport: http
+    pkg: "@modelcontextprotocol/server-memory@2.2.4"
+    cmd: >-
+      env MEMORY_FILE_PATH=/tmp/fleet-mem.json supergateway
+      --stdio "mcp-server-memory"
+      --port {port} --host 127.0.0.1 --outputTransport streamableHttp
+
+  # Official fetch server with its SSRF guard left ON: it refuses loopback,
+  # private and link-local targets, so a client holding the proxy key cannot use
+  # it as an internal-network proxy. Add --allow-private-ips only if a member
+  # genuinely needs to read another member (and accept that trade).
+  - name: fetch
+    enabled: true
+    transport: http
+    pkg: mcp-server-fetch==2026.12.25
+    cmd: >-
+      supergateway
+      --stdio "python3 -m mcp_server_fetch"
+      --port {port} --host 127.0.0.1 --outputTransport streamableHttp
+
+  # Legacy GET-SSE demo, kept to show the transport difference the doctor reports.
+  - name: smoke
+    enabled: false
     transport: http
     health: /health
     cmd: python3 fleet/smoke_server.py --port {port}
-
-  # --- templates: flip enabled: true and supply a real command ---
-  - name: nmap
-    enabled: false
-    transport: http
-    health: /health
-    # e.g. a vendored Go binary in fleet/bin/, or a stdio server via supergateway:
-    #   supergateway --stdio "npx -y <pkg>@<version>" --port {port}
-    cmd: ./fleet/bin/nmap-mcp --port {port}
-
-  - name: ffuf
-    enabled: false
-    transport: http
-    health: /health
-    cmd: ./fleet/bin/ffuf-mcp --port {port}
