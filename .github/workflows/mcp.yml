@@ -43,7 +43,8 @@ jobs:
           sudo npm install -g --silent supergateway@4.5.0 \
             @modelcontextprotocol/server-filesystem@2.6.0 \
             @modelcontextprotocol/server-memory@2.2.4 \
-            gc-nmap-mcp@1.1.2
+            gc-nmap-mcp@1.1.2 \
+            @modelcontextprotocol/server-sequential-thinking@2.2.2
           command -v nmap >/dev/null || sudo apt-get install -y nmap
           nmap --version | head -1
           curl -fsSL -o /tmp/cloudflared \

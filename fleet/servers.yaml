@@ -58,6 +58,18 @@ servers:
       --stdio "python3 -m mcp_server_fetch"
       --port {port} --host 127.0.0.1 --outputTransport streamableHttp
 
+  # A server this design was not built around: added with a manifest entry and
+  # one install line, no change to the worker or Caddy. Any stdio MCP that pins
+  # a version works the same way.
+  - name: think
+    enabled: true
+    transport: http
+    pkg: "@modelcontextprotocol/server-sequential-thinking@2.2.2"
+    cmd: >-
+      supergateway
+      --stdio "mcp-server-sequential-thinking"
+      --port {port} --host 127.0.0.1 --outputTransport streamableHttp
+
   # Legacy GET-SSE demo, kept to show the transport difference the doctor reports.
   - name: smoke
     enabled: false

@@ -19,7 +19,8 @@ CADDY_PID=""
 
 cleanup() {
   echo "--- cleanup ---"
-  curl -s -X POST -H "X-Proxy-Key: $PROXY_KEY" "$WORKER/f/_unregister" >/dev/null 2>&1 || true
+  curl -s -X POST -H "X-Proxy-Key: $PROXY_KEY" -H 'content-type: application/json' \
+    -d "{\"host\":\"$HOST\"}" "$WORKER/f/_unregister" >/dev/null 2>&1 || true
   [ -n "$TUNNEL_PID" ] && kill "$TUNNEL_PID" 2>/dev/null || true
   [ -n "$CADDY_PID" ] && kill "$CADDY_PID" 2>/dev/null || true
   pkill -f "fleet/fleet.py" 2>/dev/null || true

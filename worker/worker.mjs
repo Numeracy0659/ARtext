@@ -154,6 +154,14 @@ export default {
       }
 
       if (url.pathname === "/f/_unregister") {
+        // Only the job that owns the lease may clear it: a cancelled job whose
+        // cleanup lands after a newer job registered must not take it down.
+        let mine = null;
+        try { mine = (await req.clone().json()).host || null; } catch (_) {}
+        const held = await env.FLEET.get(FLEET_KEY);
+        if (held && mine && held !== mine) {
+          return json({ ok: true, cleared: false, reason: "lease belongs to another job" });
+        }
         await env.FLEET.delete(FLEET_KEY);
         return json({ ok: true, cleared: true });
       }
