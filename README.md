@@ -19,16 +19,19 @@ time at one permanent HTTPS endpoint.
                           (all bound to 127.0.0.1, supervised by fleet/fleet.py)
 ```
 
-The Worker is always up; the fleet behind it is not. When no job is running the
-alias answers `503` and `/health` reports `fleet_online: false`. A job registers
-its tunnel host in KV and heartbeats every five minutes, so a dead job stops
-routing within fifteen.
+The Worker is always up; the fleet behind it is not. A job registers its tunnel
+host in KV and heartbeats every five minutes, so a dead job stops routing within
+fifteen.
+
+`fleet_online` reports that a lease exists, which outlives a cancelled job by up
+to the TTL. `GET /health?probe=1` follows the lease through the tunnel and adds
+`fleet_reachable`, which is the one to trust before sending real work.
 
 ## Endpoint
 
 | path | purpose |
 |---|---|
-| `/health` | public: worker state, `fleet_online`, `fleet_bound` |
+| `/health` | public: `fleet_lease` (a job registered), `fleet_bound`; add `?probe=1` for `fleet_reachable` |
 | `/f/<member>/mcp` | streamable HTTP MCP for one member; needs the key |
 | `/f/_register`, `/f/_unregister` | job registers its tunnel host; needs the key |
 | `/p/<host>/<path>` | passthrough to an allow-listed domain; needs the key |
@@ -112,6 +115,10 @@ non-zero on the first failure, so it gates the workflow. A hand-rolled
 - One key for the whole fleet. Anyone holding it gets every member.
 - Members share the runner's user and filesystem. This is process and network
   isolation, not a kernel boundary.
+- The tunnel hostname is public (it is printed in the job log), so Caddy serves
+  only requests carrying `X-Fleet-Auth`, which the Worker sets from `PROXY_KEY`;
+  direct requests get `403`. Generating a Caddyfile without `FLEET_TOKEN`
+  produces an open listener, which is fine only for a local run.
 - `/p/` matches domain suffixes, so `*.workers.dev` and `*.trycloudflare.com`
   are reachable with the key. Narrow it if you do not need it.
 - Member logs stay on the runner. The job prints a status table only, because

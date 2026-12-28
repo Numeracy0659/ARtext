@@ -95,13 +95,28 @@ export default {
 
     if (url.pathname === "/health") {
       const fleet = env.FLEET ? await env.FLEET.get(FLEET_KEY) : null;
-      return json({
+      const out = {
         ok: true,
         service: "mmcp",
         auth: env.PROXY_KEY ? "bearer" : "open",
+        // A lease outlives the job that made it by up to the KV TTL, so this
+        // says "a job registered", not "it answers". Ask for a probe to know.
+        fleet_lease: !!fleet,
         fleet_online: !!fleet,
         fleet_bound: !!env.FLEET,
-      });
+      };
+      if (fleet && url.searchParams.get("probe")) {
+        try {
+          const r = await fetch(`https://${fleet}/health`, {
+            headers: { "x-fleet-auth": env.PROXY_KEY || "" },
+            signal: AbortSignal.timeout(2500),
+          });
+          out.fleet_reachable = r.ok;
+        } catch (_) {
+          out.fleet_reachable = false;
+        }
+      }
+      return json(out);
     }
 
     if (url.pathname === "/") {

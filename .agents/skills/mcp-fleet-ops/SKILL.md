@@ -29,7 +29,12 @@ Check these before changing anything. Breaking one usually shows up as a silent
    `ok: !env.PROXY_KEY` behaviour.
 5. `fleet:host` in KV has a 15-minute TTL; `run.sh` heartbeats every 5 minutes.
    If the alias is `503` while the job is alive, the heartbeat is the first
-   suspect.
+   suspect. A lease also outlives a cancelled job, so `fleet_online` alone does
+   not mean reachable: use `/health?probe=1`.
+7. Caddy admits only requests carrying `X-Fleet-Auth`, which the Worker sets
+   from `PROXY_KEY`. The tunnel hostname is public, so a Caddyfile built
+   without `FLEET_TOKEN` is an unauthenticated way in. Check it with a direct
+   request: `403` is correct.
 6. Member logs carry tool output. They stay on the runner; the job prints a
    status table and deletes the logs.
 
@@ -105,8 +110,9 @@ Verify with the oracle: right key `503` while the fleet is down, wrong key
 
 Work in this order; each step rules out one layer.
 
-1. `/health`: `fleet_bound` false means the KV binding is missing from the
-   deploy, not that the job failed.
+1. `/health?probe=1`: `fleet_bound` false means the KV binding is missing from
+   the deploy; a lease with `fleet_reachable: false` means a dead job's lease
+   has not expired yet, or the tunnel is gone.
 2. Is the run alive? `gh run view <id>`; a failed `run fleet` usually means the
    tunnel never resolved.
 3. KV `fleet:host` (namespace `mmcp-fleet`). Empty with a live job means
