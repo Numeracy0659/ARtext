@@ -32,7 +32,12 @@ register() {
 }
 
 resolves() {
-  python3 -c 'import socket,sys; socket.gethostbyname(sys.argv[1])' "$1" 2>/dev/null
+  # Ask a public resolver first: a quick tunnel's edge record often appears
+  # minutes after the name is assigned, and the runner's stub resolver keeps
+  # serving the NXDOMAIN it cached.
+  curl -s --max-time 10 -H 'accept: application/dns-json' \
+    "https://cloudflare-dns.com/dns-query?name=$1&type=A" | grep -qE '"Status":\s*0' \
+    || python3 -c 'import socket,sys; socket.gethostbyname(sys.argv[1])' "$1" 2>/dev/null
 }
 
 # A quick tunnel can register successfully and still be assigned a hostname that
@@ -54,7 +59,7 @@ start_tunnel() {
       echo "tunnel: no hostname assigned (attempt $attempt)"
     else
       echo "tunnel: $HOST assigned (attempt $attempt)"
-      for _ in $(seq 1 24); do
+      for _ in $(seq 1 60); do
         if resolves "$HOST"; then
           echo "tunnel: $HOST resolves in DNS"
           register

@@ -1,0 +1,9 @@
+name = "mmcp"
+main = "worker/worker.mjs"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+# Same namespace the live script uses; PROXY_KEY stays a secret set via the API.
+[[kv_namespaces]]
+binding = "FLEET"
+id = "5e10231a27be4602a10352350737368a"
