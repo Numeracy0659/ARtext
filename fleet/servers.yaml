@@ -7,6 +7,16 @@
 port_base: 8100
 
 servers:
+  # Spec-shaped MCP server (initialize + session id + streaming). This is the
+  # member to point real clients at.
+  - name: core
+    enabled: true
+    transport: http
+    health: /health
+    cmd: python3 fleet/mcp_server.py --port {port}
+
+  # Legacy GET-SSE demo, kept because it shows the transport difference the
+  # doctor reports (GET buffered vs POST streaming on a quick tunnel).
   - name: smoke
     enabled: true
     transport: http
