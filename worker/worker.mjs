@@ -1,0 +1,130 @@
+const ALLOW = ["instabox.tech", "hf.space", "all-hands.dev", "workers.dev", "trycloudflare.com"];
+const FLEET_KEY = "fleet:host";
+const RETRY_STATUS = new Set([520, 521, 522, 523, 530]);
+const FLEET_TTL = 900; // 15m: the job heartbeats every 5m, so a dead job expires fast
+
+function json(o, status = 200) {
+  return new Response(JSON.stringify(o), {
+    status,
+    headers: { "content-type": "application/json", "access-control-allow-origin": "*" },
+  });
+}
+
+function hostAllowed(host) {
+  return ALLOW.some((d) => host === d || host.endsWith("." + d));
+}
+
+function authState(req, env) {
+  const viaHeader = !!env.PROXY_KEY && req.headers.get("x-proxy-key") === env.PROXY_KEY;
+  const viaAuth = !!env.PROXY_KEY && req.headers.get("authorization") === "Bearer " + env.PROXY_KEY;
+  return { viaAuth, ok: !env.PROXY_KEY || viaHeader || viaAuth };
+}
+
+async function proxy(req, host, path, viaAuth) {
+  const headers = new Headers(req.headers);
+  headers.delete("host");
+  headers.delete("x-proxy-key");
+  if (viaAuth && !req.headers.get("x-api-key")) headers.delete("authorization");
+  headers.set("host", host);
+  // A retry cannot replay a consumed stream, so buffer the request body.
+  const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
+  let upstream = null;
+  let lastErr = null;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      const res = await fetch("https://" + host + path, {
+        method: req.method,
+        headers,
+        body,
+        redirect: "manual",
+      });
+      upstream = res;
+      // Cloudflare answers 1016/530 when its edge cannot resolve a
+      // Cloudflare-fronted origin; quick tunnels flap like this often enough
+      // that a retry is cheaper than failing the caller.
+      if (!RETRY_STATUS.has(res.status)) break;
+    } catch (e) {
+      lastErr = e;
+    }
+    if (attempt < 4) await new Promise((r) => setTimeout(r, 100 * (attempt + 1)));
+  }
+  if (!upstream) {
+    return json({ ok: false, error: "upstream fetch failed", detail: String(lastErr), target: host + path }, 502);
+  }
+  const out = new Headers(upstream.headers);
+  out.set("access-control-allow-origin", "*");
+  return new Response(upstream.body, { status: upstream.status, headers: out });
+}
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+
+    if (url.pathname === "/health") {
+      const fleet = env.FLEET ? await env.FLEET.get(FLEET_KEY) : null;
+      return json({
+        ok: true,
+        service: "mmcp",
+        auth: env.PROXY_KEY ? "bearer" : "open",
+        fleet_online: !!fleet,
+        fleet_bound: !!env.FLEET,
+      });
+    }
+
+    if (url.pathname === "/") {
+      return json({
+        ok: true,
+        service: "mmcp",
+        usage: "https://<worker>/p/<upstream-host>/<path>  |  https://<worker>/f/<path>",
+        allow: ALLOW,
+        auth: "Authorization: Bearer <PROXY_KEY>",
+        endpoints: { direct: "/p/<upstream-host>/<path>", fleet: "/f/<path>" },
+        health: "/health",
+      });
+    }
+
+    const a = authState(req, env);
+
+    if (url.pathname.startsWith("/f/")) {
+      if (!a.ok) return json({ ok: false, error: "unauthorized", hint: "X-Proxy-Key: <key>" }, 401);
+      if (!env.FLEET) return json({ ok: false, error: "kv not bound" }, 500);
+
+      // POST /f/_register {"host":"xxx.trycloudflare.com"} -> repoints every /f/* path
+      if (url.pathname === "/f/_register" && req.method === "POST") {
+        let body;
+        try {
+          body = await req.json();
+        } catch {
+          return json({ ok: false, error: "bad json" }, 400);
+        }
+        const host = String((body && body.host) || "").trim().toLowerCase();
+        if (!host || !hostAllowed(host) || host.includes("/")) {
+          return json({ ok: false, error: "host not allowed", host }, 403);
+        }
+        await env.FLEET.put(FLEET_KEY, host, { expirationTtl: FLEET_TTL });
+        return json({ ok: true, host, ttl: FLEET_TTL });
+      }
+
+      if (url.pathname === "/f/_unregister") {
+        await env.FLEET.delete(FLEET_KEY);
+        return json({ ok: true, cleared: true });
+      }
+
+      const host = await env.FLEET.get(FLEET_KEY);
+      if (!host) return json({ ok: false, error: "fleet offline" }, 503);
+      return proxy(req, host, "/" + url.pathname.slice(3) + url.search, a.viaAuth);
+    }
+
+    if (!url.pathname.startsWith("/p/")) {
+      return json({ ok: false, error: "unknown route", usage: "/p/<host>/<path>  |  /f/<path>" }, 404);
+    }
+    if (!a.ok) return json({ ok: false, error: "unauthorized", hint: "X-Proxy-Key: <key>" }, 401);
+
+    const rest = url.pathname.slice(3) + url.search;
+    const host = rest.split("/")[0].split("?")[0];
+    const path = rest.slice(host.length) || "/";
+    if (!hostAllowed(host)) return json({ ok: false, error: "host not allowed", host }, 403);
+
+    return proxy(req, host, path, a.viaAuth);
+  },
+};
