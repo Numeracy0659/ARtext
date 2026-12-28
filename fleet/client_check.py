@@ -23,6 +23,17 @@ from mcp import ClientSession
 from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 
 
+def _leaves(err):
+    """ExceptionGroups hide the useful error one or two levels down."""
+    inner = getattr(err, "exceptions", None)
+    if not inner:
+        return [err]
+    out = []
+    for sub in inner:
+        out.extend(_leaves(sub))
+    return out
+
+
 async def run(url: str, headers: dict, steps: int, delay: float) -> int:
     stamps: list[float] = []
     start = [0.0]
@@ -77,8 +88,9 @@ def main() -> int:
 
     try:
         return anyio.run(run, a.url, headers, a.steps, a.delay)
-    except Exception as e:
-        print(f"FAIL: {type(e).__name__}: {str(e)[:300]}", file=sys.stderr)
+    except BaseException as e:  # anyio wraps failures in an ExceptionGroup
+        for leaf in _leaves(e):
+            print(f"FAIL: {type(leaf).__name__}: {str(leaf)[:400]}", file=sys.stderr)
         return 1
 
 
