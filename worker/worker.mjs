@@ -6,9 +6,18 @@ const FLEET_TTL = 900; // 15m: the job heartbeats every 5m, so a dead job expire
 function json(o, status = 200) {
   return new Response(JSON.stringify(o), {
     status,
-    headers: { "content-type": "application/json", "access-control-allow-origin": "*" },
+    headers: { "content-type": "application/json", "access-control-allow-origin": "*",
+               "access-control-expose-headers": "mcp-session-id" },
   });
 }
+
+const CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers": "content-type, authorization, mcp-session-id, x-proxy-key, x-api-key",
+  "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
+  "access-control-expose-headers": "mcp-session-id",
+  "access-control-max-age": "86400",
+};
 
 function hostAllowed(host) {
   return ALLOW.some((d) => host === d || host.endsWith("." + d));
@@ -52,13 +61,17 @@ async function proxy(req, host, path, viaAuth) {
     return json({ ok: false, error: "upstream fetch failed", detail: String(lastErr), target: host + path }, 502);
   }
   const out = new Headers(upstream.headers);
-  out.set("access-control-allow-origin", "*");
+  for (const [k, v] of Object.entries(CORS)) out.set(k, v);
   return new Response(upstream.body, { status: upstream.status, headers: out });
 }
 
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+
+    // Browsers (MCP Inspector among them) send a preflight without credentials,
+    // and it must be answered before the auth check or the real request never goes.
+    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
 
     if (url.pathname === "/health") {
       const fleet = env.FLEET ? await env.FLEET.get(FLEET_KEY) : null;
