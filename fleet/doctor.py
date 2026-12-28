@@ -8,13 +8,17 @@ import urllib.request
 
 import yaml
 
+# trycloudflare sits behind Cloudflare's bot protection: the default
+# Python-urllib signature is rejected with error 1010, so identify honestly.
+UA = "fleet-doctor/1.0 (+https://github.com/Numeracy0659/ARtext)"
+
 
 def rpc(worker, key, name, method, timeout=20):
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method}).encode()
     req = urllib.request.Request(
         f"{worker}/f/{name}/mcp", data=body, method="POST",
         headers={"X-Proxy-Key": key, "Content-Type": "application/json",
-                 "Accept": "application/json, text/event-stream"},
+                 "User-Agent": UA, "Accept": "application/json, text/event-stream"},
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -28,7 +32,8 @@ def rpc(worker, key, name, method, timeout=20):
 def sse_check(worker, key, name, timeout=12):
     """Count events and total elapsed time: streaming should arrive spread out."""
     req = urllib.request.Request(f"{worker}/f/{name}/sse",
-                                 headers={"X-Proxy-Key": key, "Accept": "text/event-stream"})
+                                 headers={"X-Proxy-Key": key, "User-Agent": UA,
+                                          "Accept": "text/event-stream"})
     start = time.time()
     stamps = []
     try:
