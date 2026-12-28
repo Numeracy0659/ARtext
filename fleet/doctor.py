@@ -2,6 +2,8 @@
 """Probe every fleet member through the Worker and report what actually answers."""
 import argparse
 import json
+import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -92,15 +94,24 @@ def main():
     if only:
         names = [n for n in names if n in only]
 
+    # Third-party servers require the handshake before tools/list, so drive each
+    # member through the real client path instead of a bare JSON-RPC call.
     print(f"{'member':<14} {'status':<8} result")
+    bad = 0
     for name in names:
-        status, body = rpc(args.worker, args.key, name, "tools/list")
-        try:
-            tools = json.loads(body).get("result", {}).get("tools", [])
-            summary = f"{len(tools)} tools: " + ", ".join(t["name"] for t in tools[:6])
-        except Exception:
-            summary = body[:120].replace("\n", " ")
+        out = subprocess.run(
+            [sys.executable, "fleet/client_check.py",
+             "--url", f"{args.worker}/f/{name}/mcp",
+             "--header", f"X-Proxy-Key: {args.key}"],
+            capture_output=True, text=True, timeout=120)
+        lines = [l for l in out.stdout.splitlines() if l.startswith("tools/list")]
+        summary = (lines[0].split(":", 1)[1].strip() if lines else
+                   (out.stderr or out.stdout).strip().splitlines()[-1][:120] if (out.stderr or out.stdout).strip() else "no output")
+        status = "ok" if out.returncode == 0 else "FAIL"
+        bad += out.returncode != 0
         print(f"{name:<14} {status:<8} {summary}")
+    if bad:
+        print(f"\n{bad} member(s) failed the handshake", flush=True)
 
     if names:
         stamps, err = post_sse_check(args.worker, args.key, names[0])

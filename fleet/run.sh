@@ -11,7 +11,7 @@ PROXY_KEY="${PROXY_KEY:?PROXY_KEY required}"
 MINUTES="${MINUTES:-120}"
 ONLY="${ONLY:-}"
 LOG=/tmp/fleet
-mkdir -p "$LOG"
+mkdir -p "$LOG" /tmp/fleet-fs
 
 HOST=""
 TUNNEL_PID=""
@@ -71,7 +71,7 @@ start_tunnel() {
   return 1
 }
 
-python3 fleet/fleet.py --manifest fleet/servers.yaml --only "$ONLY" --log "$LOG" &
+python3 fleet/fleet.py --manifest fleet/servers.yaml --only "$ONLY" --log "$LOG" --timeout 120 &
 for _ in $(seq 1 90); do
   [ -f "$LOG/ready" ] && break
   [ -f "$LOG/failed" ] && { echo "fleet failed to start"; exit 1; }

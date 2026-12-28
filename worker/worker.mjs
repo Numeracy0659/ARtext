@@ -23,10 +23,27 @@ function hostAllowed(host) {
   return ALLOW.some((d) => host === d || host.endsWith("." + d));
 }
 
-function authState(req, env) {
-  const viaHeader = !!env.PROXY_KEY && req.headers.get("x-proxy-key") === env.PROXY_KEY;
-  const viaAuth = !!env.PROXY_KEY && req.headers.get("authorization") === "Bearer " + env.PROXY_KEY;
-  return { viaAuth, ok: !env.PROXY_KEY || viaHeader || viaAuth };
+// Compare digests with a full-width XOR accumulate: string === leaks length and
+// prefix timing, and a missing PROXY_KEY must never mean "open".
+async function keyMatches(presented, expected) {
+  if (!presented) return false;
+  const enc = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(presented)),
+    crypto.subtle.digest("SHA-256", enc.encode(expected)),
+  ]);
+  const x = new Uint8Array(a), y = new Uint8Array(b);
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+  return diff === 0;
+}
+
+async function authState(req, env) {
+  const expected = env.PROXY_KEY || "";
+  if (!expected) return { viaAuth: false, ok: false, configured: false };
+  const viaHeader = await keyMatches(req.headers.get("x-proxy-key"), expected);
+  const viaAuth = await keyMatches((req.headers.get("authorization") || "").replace(/^Bearer /i, ""), expected);
+  return { viaAuth, ok: viaHeader || viaAuth, configured: true };
 }
 
 async function proxy(req, host, path, viaAuth) {
@@ -96,7 +113,7 @@ export default {
       });
     }
 
-    const a = authState(req, env);
+    const a = await authState(req, env);
 
     if (url.pathname.startsWith("/f/")) {
       if (!a.ok) return json({ ok: false, error: "unauthorized", hint: "X-Proxy-Key: <key>" }, 401);
