@@ -36,15 +36,22 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/health"):
             return self._json({"ok": True, "service": "smoke-mcp"})
         if self.path.startswith("/sse"):
+            # chunked framing is required: a proxy in the path cannot delimit a
+            # body that has neither Content-Length nor Transfer-Encoding, and
+            # will buffer the whole stream before forwarding it.
             self.send_response(200)
             self.send_header("content-type", "text/event-stream")
             self.send_header("cache-control", "no-cache")
-            self.send_header("connection", "keep-alive")
+            self.send_header("transfer-encoding", "chunked")
             self.end_headers()
             for i in range(8):
-                self.wfile.write(f"event: tick\ndata: {{\"n\":{i},\"t\":{time.time():.3f}}}\n\n".encode())
+                payload = f"event: tick\ndata: {{\"n\":{i},\"t\":{time.time():.3f}}}\n\n".encode()
+                self.wfile.write(f"{len(payload):X}\r\n".encode() + payload + b"\r\n")
                 self.wfile.flush()
                 time.sleep(1)
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+            self.close_connection = True
             return
         return self._json({"ok": False, "error": "not found"}, 404)
 

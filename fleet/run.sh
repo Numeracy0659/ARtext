@@ -56,6 +56,15 @@ echo "--- member checks ---"
 python3 fleet/doctor.py --worker "$WORKER" --key "$PROXY_KEY" \
   --manifest fleet/servers.yaml --only "$ONLY"
 
+echo "--- verifying through the worker (tunnel DNS can lag at first) ---"
+for _ in $(seq 1 24); do
+  code=$(curl -s -o /dev/null -w "%{http_code}" -H "X-Proxy-Key: $PROXY_KEY" \
+    -H "User-Agent: fleet-run/1.0" "$WORKER/f/health" || true)
+  [ "$code" = "200" ] && { echo "verified: /f/health -> 200"; break; }
+  echo "  /f/health -> $code, retrying"
+  sleep 5
+done
+
 echo "--- fleet live for ${MINUTES}m; endpoints are permanent under $WORKER/f/ ---"
 for _ in $(seq 1 $((MINUTES * 2))); do
   sleep 30
