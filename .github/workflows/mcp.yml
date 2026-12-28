@@ -40,10 +40,10 @@ jobs:
             https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
           chmod +x /tmp/cloudflared
           sudo install -m755 /tmp/cloudflared /usr/local/bin/cloudflared
-          if curl -fsSL "https://caddyserver.com/api/download?os=linux&arch=amd64" -o /tmp/caddy.tgz; then
-            tar -xzf /tmp/caddy.tgz -C /tmp caddy && sudo install -m755 /tmp/caddy /usr/local/bin/caddy
-          fi
-          command -v caddy || sudo apt-get install -y caddy
+          curl -fsSL -o /tmp/caddy.tgz \
+            https://github.com/caddyserver/caddy/releases/download/v2.10.0/caddy_2.10.0_linux_amd64.tar.gz
+          tar -xzf /tmp/caddy.tgz -C /tmp caddy
+          sudo install -m755 /tmp/caddy /usr/local/bin/caddy
           cloudflared --version
           caddy version
 
