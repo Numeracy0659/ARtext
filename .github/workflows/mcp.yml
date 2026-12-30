@@ -16,7 +16,14 @@ on:
         description: "print member stdout/stderr into the job log (leaks tool output - keep false)"
         default: "false"
 
-permissions: {}
+  # Safety net, inert unless the repository variable FLEET_KEEPALIVE is "on".
+  # It exists so a broken hand-off cannot leave the endpoint dark for long.
+  schedule:
+    - cron: "17 */6 * * *"
+
+permissions:
+  actions: write   # the hand-off step dispatches the next run
+  contents: read
 
 concurrency:
   group: mcp-fleet
@@ -24,6 +31,9 @@ concurrency:
 
 jobs:
   fleet:
+    # A scheduled run is a no-op unless keepalive was turned on deliberately,
+    # so cancelling a run still means "take it down".
+    if: github.event_name == 'workflow_dispatch' || vars.FLEET_KEEPALIVE == 'on'
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -84,3 +94,20 @@ jobs:
           echo "debug_logs=true requested; member logs were already removed by the"
           echo "status step to keep tool output out of the job log. Re-run with the"
           echo "fleet locally (python3 fleet/fleet.py) if you need them."
+
+      # A run ends when MINUTES elapse, and a cancelled run must stay down. So
+      # the chain continues only after a successful run, only when keepalive is
+      # on, and only from a dispatch or the previous link -- never from a
+      # cancellation. Each link stays under the 6 h job cap, so the fleet can run
+      # indefinitely without a single job ever reaching it.
+      - name: hand off to the next run
+        if: success() && vars.FLEET_KEEPALIVE == 'on'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          set -euo pipefail
+          body=$(python3 -c 'import json,os; print(json.dumps({"ref":"main","inputs":{"minutes":"350","only":os.environ.get("ONLY","")}}))')
+          printf '%s' "$body" | gh api --input - -X POST \
+            "repos/${{ github.repository }}/actions/workflows/mcp.yml/dispatches"
+          echo "next run dispatched; this one will stop at MINUTES"
