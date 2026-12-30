@@ -85,7 +85,26 @@ Python servers are bridged from stdio by `supergateway --outputTransport
 streamableHttp`. Always pass `--host 127.0.0.1`: supergateway binds all
 interfaces by default.
 
-### Adding a member
+### Keeping it up
+
+By default a run lives as long as its `minutes` input and then stops. To keep the
+fleet up without dispatching by hand, set the repository variable
+`FLEET_KEEPALIVE=on`:
+
+```bash
+gh variable set FLEET_KEEPALIVE --body on --repo Numeracy0659/ARtext
+```
+
+Each run then dispatches its successor as it finishes, so coverage is continuous
+while every individual job stays under the six-hour ceiling. A cancelled run does
+not hand off, so cancelling still means "take it down", and a six-hourly schedule
+restarts the chain if a link breaks. Unset the variable to go back to on-demand.
+
+The endpoint stays constant through all of this; only the tunnel behind it
+changes. Expect a short gap of a few minutes at each hand-off while the new job
+starts and its tunnel resolves.
+
+## Adding a member
 
 1. Add an entry to `fleet/servers.yaml`, pinning the version.
 2. Create anything it needs in `fleet/run.sh` (a directory, an env var).
