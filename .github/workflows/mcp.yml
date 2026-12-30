@@ -89,7 +89,19 @@ jobs:
           if [ -f /tmp/fleet/ports.json ]; then
             python3 -c 'import json; d=json.load(open("/tmp/fleet/ports.json")); [print(k.ljust(8), "port", v["port"]) for k, v in d.items()]'
           fi
-          rm -f /tmp/fleet/*.log /tmp/fleet-mem.json
+          rm -f /tmp/fleet-mem.json
+
+      # Member logs stay out of the job log (they carry tool output) but are
+      # kept as an artifact for a short window so a broken member can be
+      # diagnosed without re-running blind.
+      - name: upload member logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fleet-logs-${{ inputs.shard || 'default' }}
+          path: /tmp/fleet/*.log
+          retention-days: 3
+          if-no-files-found: ignore
 
       # Opt-in escape hatch for debugging a member that will not start. Off by
       # default because these logs carry tool output.
