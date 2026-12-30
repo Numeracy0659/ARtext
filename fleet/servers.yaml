@@ -164,3 +164,19 @@ servers:
       env MSF_SERVER=127.0.0.1 MSF_PORT=55553 MSF_SSL=false
       MSF_PASSWORD=$(cat /tmp/msf.pass)
       python3 /tmp/msfmcp/MetasploitMCP.py --transport http --host 127.0.0.1 --port {port}
+
+  # NimPlant: no MCP exists, so fleet/nimplant_mcp.py fronts its REST API. The
+  # upstream server has no authentication and must never leave loopback; the
+  # listener port is moved off 80 so the shard needs no privileges.
+  - name: nimplant
+    enabled: false
+    transport: http
+    setup: >-
+      git clone --depth 1 https://github.com/chvancooten/NimPlant /tmp/nimplant &&
+      pip install -q -r /tmp/nimplant/server/requirements.txt &&
+      cp /tmp/nimplant/config.toml.example /tmp/nimplant/config.toml &&
+      sed -i 's/^port = 80$/port = 18080/' /tmp/nimplant/config.toml
+    cmd: >-
+      (cd /tmp/nimplant && setsid python3 nimplant.py server > /tmp/nimplant-server.log 2>&1 &)
+      ; for i in $(seq 1 45); do python3 -c "import socket;socket.create_connection(('127.0.0.1',31337),1)" 2>/dev/null && break; sleep 2; done
+      ; python3 fleet/nimplant_mcp.py --upstream http://127.0.0.1:31337 --port {port}
