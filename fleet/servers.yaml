@@ -104,18 +104,18 @@ servers:
   - name: lazyown
     enabled: false
     transport: http
-    timeout: 300
+    timeout: 180
+    # The published image wraps the same repo and hid every failure behind a
+    # silent docker child, so the MCP runs from a checkout instead: its only
+    # hard dependency is the mcp package.
     setup: >-
-      docker pull ghcr.io/grisuno/lazyown:latest &&
-      docker run --rm --entrypoint sh ghcr.io/grisuno/lazyown:latest
-      -lc 'find / -path "*/skills/lazyown_mcp.py" 2>/dev/null | head -1' > /tmp/lazyown.path &&
-      test -s /tmp/lazyown.path
-    # LazyOwn's MCP is stdio only (skills/lazyown_mcp.py); passing a transport
-    # flag starts its interactive TUI instead, which then dies on a closed
-    # stdin. supergateway carries stdio out as streamable HTTP.
+      git clone --depth 1 https://github.com/grisuno/LazyOwn /tmp/LazyOwn &&
+      test -f /tmp/LazyOwn/skills/lazyown_mcp.py
+    # LazyOwn's MCP is stdio only. stderr is kept in /tmp/fleet so a failed
+    # import shows up in the uploaded member logs instead of vanishing.
     cmd: >-
       supergateway
-      --stdio "docker run --rm -i --network host --entrypoint python3 -e PYTHONUNBUFFERED=1 ghcr.io/grisuno/lazyown:latest $(cat /tmp/lazyown.path)"
+      --stdio "sh -c 'python3 /tmp/LazyOwn/skills/lazyown_mcp.py 2>>/tmp/fleet/lazyown-err.log'"
       --outputTransport streamableHttp --port {port} --host 127.0.0.1
   - name: sliver
     enabled: false
