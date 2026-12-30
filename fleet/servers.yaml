@@ -117,9 +117,10 @@ servers:
     # which would corrupt the JSON-RPC stream.
     timeout: 300
     cmd: >-
-      (docker run --rm --network host -e PYTHONUNBUFFERED=1
-      ghcr.io/grisuno/lazyown:latest python3 "$(cat /tmp/lazyown.path)" --sse 8300 &)
-      ; for i in $(seq 1 60); do python3 -c "import socket;socket.create_connection(('127.0.0.1',8300),1)" 2>/dev/null && break; sleep 2; done
+      (docker run --rm --network host --entrypoint python3 -e PYTHONUNBUFFERED=1
+      ghcr.io/grisuno/lazyown:latest "$(cat /tmp/lazyown.path)" --sse 8300 > /tmp/lazyown.log 2>&1 &)
+      ; up=0; for i in $(seq 1 90); do python3 -c "import socket;socket.create_connection(('127.0.0.1',8300),1)" 2>/dev/null && { up=1; break; }; sleep 2; done
+      ; if [ "$up" != 1 ]; then echo "lazyown SSE never opened; container log:"; tail -40 /tmp/lazyown.log; exit 1; fi
       ; supergateway --sse http://127.0.0.1:8300/sse --outputTransport streamableHttp
       --port {port} --host 127.0.0.1
 
