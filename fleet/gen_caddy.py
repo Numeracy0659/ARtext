@@ -15,7 +15,7 @@ def main():
     ap.add_argument("--manifest", default="fleet/servers.yaml")
     ap.add_argument("--only", default="")
     ap.add_argument("--out", default="/tmp/fleet/Caddyfile")
-    ap.add_argument("--listen", default=":8080")
+    ap.add_argument("--listen", default=":18080")
     args = ap.parse_args()
 
     manifest = yaml.safe_load(open(args.manifest))

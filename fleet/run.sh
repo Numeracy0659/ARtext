@@ -73,7 +73,7 @@ unregister_own() {
 start_tunnel() {
   local attempt
   for attempt in 1 2 3; do
-    cloudflared tunnel --url http://127.0.0.1:8080 --no-autoupdate > "$LOG/tunnel.log" 2>&1 &
+    cloudflared tunnel --url "http://127.0.0.1:${EDGE_PORT:-18080}" --no-autoupdate > "$LOG/tunnel.log" 2>&1 &
     TUNNEL_PID=$!
     HOST=""
     for _ in $(seq 1 60); do
@@ -117,7 +117,7 @@ FLEET_TOKEN="$PROXY_KEY" python3 fleet/gen_caddy.py --manifest fleet/servers.yam
 caddy run --config "$LOG/Caddyfile" --adapter caddyfile > "$LOG/caddy.log" 2>&1 &
 CADDY_PID=$!
 for _ in $(seq 1 30); do
-  curl -fsS -H "X-Fleet-Auth: $PROXY_KEY" http://127.0.0.1:8080/health >/dev/null 2>&1 && break
+  curl -fsS -H "X-Fleet-Auth: $PROXY_KEY" "http://127.0.0.1:${EDGE_PORT:-18080}/health" >/dev/null 2>&1 && break
   sleep 1
 done
 
