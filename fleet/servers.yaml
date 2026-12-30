@@ -161,10 +161,15 @@ servers:
       (setsid msfrpcd -P "$PW" -S -a 127.0.0.1 -p 55553 > /tmp/msfrpcd.log 2>&1 &) &&
       sleep 10 &&
       python3 -c "import socket;socket.create_connection(('127.0.0.1',55553),1)"
+    # --transport http serves SSE at /sse, not streamable HTTP, so it runs on a
+    # private port and supergateway re-exports it like every other member.
     cmd: >-
-      env MSF_SERVER=127.0.0.1 MSF_PORT=55553 MSF_SSL=false
+      (env MSF_SERVER=127.0.0.1 MSF_PORT=55553 MSF_SSL=false
       MSF_PASSWORD=$(cat /tmp/msf.pass)
-      /tmp/msfvenv/bin/python /tmp/msfmcp/MetasploitMCP.py --transport http --host 127.0.0.1 --port {port}
+      /tmp/msfvenv/bin/python /tmp/msfmcp/MetasploitMCP.py --transport http --host 127.0.0.1 --port 8301 > /tmp/msfmcp.log 2>&1 &)
+      ; for i in $(seq 1 45); do python3 -c "import socket;socket.create_connection(('127.0.0.1',8301),1)" 2>/dev/null && break; sleep 2; done
+      ; supergateway --sse http://127.0.0.1:8301/sse --outputTransport streamableHttp
+      --port {port} --host 127.0.0.1
 
   # NimPlant: no MCP exists, so fleet/nimplant_mcp.py fronts its REST API. The
   # upstream server has no authentication and must never leave loopback; the
