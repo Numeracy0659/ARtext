@@ -155,7 +155,8 @@ servers:
       https://raw.githubusercontent.com/rapid7/metasploit-omnibus/master/config/templates/metasploit-framework-wrappers/msfupdate.erb &&
       chmod +x /tmp/msfinstall && sudo /tmp/msfinstall &&
       git clone --depth 1 https://github.com/GH05TCREW/MetasploitMCP /tmp/msfmcp &&
-      pip install -q -r /tmp/msfmcp/requirements.txt &&
+      python3 -m venv /tmp/msfvenv &&
+      /tmp/msfvenv/bin/pip install -q -r /tmp/msfmcp/requirements.txt "mcp<2" &&
       PW=$(openssl rand -hex 16) && printf '%s' "$PW" > /tmp/msf.pass &&
       (setsid msfrpcd -P "$PW" -S -a 127.0.0.1 -p 55553 > /tmp/msfrpcd.log 2>&1 &) &&
       sleep 10 &&
@@ -163,7 +164,7 @@ servers:
     cmd: >-
       env MSF_SERVER=127.0.0.1 MSF_PORT=55553 MSF_SSL=false
       MSF_PASSWORD=$(cat /tmp/msf.pass)
-      python3 /tmp/msfmcp/MetasploitMCP.py --transport http --host 127.0.0.1 --port {port}
+      /tmp/msfvenv/bin/python /tmp/msfmcp/MetasploitMCP.py --transport http --host 127.0.0.1 --port {port}
 
   # NimPlant: no MCP exists, so fleet/nimplant_mcp.py fronts its REST API. The
   # upstream server has no authentication and must never leave loopback; the
