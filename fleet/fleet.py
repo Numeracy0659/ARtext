@@ -78,12 +78,13 @@ def main():
         proc = subprocess.Popen(cmd, shell=True, stdout=logf, stderr=subprocess.STDOUT,
                                 start_new_session=True, env=env)
         procs.append((name, proc))
-        state[name] = {"port": port, "pid": proc.pid, "cmd": cmd, "log": logf.name}
+        state[name] = {"port": port, "pid": proc.pid, "cmd": cmd, "log": logf.name,
+                       "timeout": int(spec.get("timeout", args.timeout))}
         print(f"start  {name:<12} :{port}  pid {proc.pid}", flush=True)
 
     for name, proc in procs:
         port = state[name]["port"]
-        ok = wait_port(proc, port, args.timeout)
+        ok = wait_port(proc, port, state[name].get("timeout", args.timeout))
         print(f"health {name:<12} :{port}  {'up' if ok else 'FAILED'}", flush=True)
         if not ok:
             failures.append(name)

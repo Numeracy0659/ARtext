@@ -106,7 +106,7 @@ start_tunnel() {
 }
 
 python3 fleet/fleet.py --manifest fleet/servers.yaml --only "$ONLY" --log "$LOG" --timeout 120 &
-for _ in $(seq 1 90); do
+for _ in $(seq 1 600); do
   [ -f "$LOG/ready" ] && break
   [ -f "$LOG/failed" ] && { echo "fleet failed to start"; exit 1; }
   sleep 1
