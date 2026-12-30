@@ -136,6 +136,26 @@ starts and its tunnel resolves.
    `fleet/client_check.py --url http://127.0.0.1:<port>/mcp`
 5. Dispatch. The member is reachable at `/f/<name>/mcp` with no Worker change.
 
+## Reporting endpoints
+
+`fleet/endpoints.py` writes the sheet you hand to a client. It probes every member
+on every shard with the SDK, so a row appears only if a real handshake succeeded:
+
+```bash
+fleet/endpoints.py --worker https://<worker> --key "$MMCP_PROXY_KEY" --with-key
+# -> endpoints/endpoints.md  and  endpoints/endpoints.json
+```
+
+`--with-key` embeds the key so the file is directly usable; leave it off for
+anything committed. `endpoints/` is gitignored for that reason.
+
+`fleet/share.py` serves one file at an unguessable path for a fixed number of
+fetches and then exits, so a link can be handed out without leaving the file up:
+
+```bash
+fleet/share.py --file endpoints/endpoints.md --port 12000 --uses 2
+```
+
 ## Verify
 
 ```bash

@@ -8,3 +8,4 @@
 .env.*
 CLOUDFLARE-TOKEN.txt
 ARTEX-CF-ACCESS.md
+endpoints/
