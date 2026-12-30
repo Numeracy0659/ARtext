@@ -120,3 +120,47 @@ servers:
       ; for i in $(seq 1 60); do python3 -c "import socket;socket.create_connection(('127.0.0.1',8300),1)" 2>/dev/null && break; sleep 2; done
       ; supergateway --sse http://127.0.0.1:8300/sse --outputTransport streamableHttp
       --port {port} --host 127.0.0.1
+
+  # Sliver: the MCP is a gRPC client, so the shard runs a headless teamserver and
+  # generates its own operator config. Implants cannot call back to a runner, so
+  # this is a real control plane (sessions, payload generation, armory) and not a
+  # beacon endpoint.
+  - name: sliver
+    enabled: false
+    transport: http
+    setup: >-
+      curl -fsSL -o /tmp/sliver-server
+      https://github.com/BishopFox/sliver/releases/latest/download/sliver-server_linux-amd64 &&
+      chmod +x /tmp/sliver-server &&
+      (setsid /tmp/sliver-server daemon > /tmp/sliver-server.log 2>&1 &) &&
+      for i in $(seq 1 45); do
+      python3 -c "import socket;socket.create_connection(('127.0.0.1',31337),1)" 2>/dev/null && break;
+      sleep 2; done &&
+      /tmp/sliver-server operator --name mcp --lhost 127.0.0.1 --save /tmp/sliver-op.cfg &&
+      git clone --depth 1 https://github.com/schwarztim/sec-sliver-c2-mcp /tmp/sliver-mcp &&
+      cd /tmp/sliver-mcp && npm install --silent && npm run build &&
+      pip install -q sliver-py
+    cmd: >-
+      supergateway --stdio "node /tmp/sliver-mcp/dist/index.js
+      --operator-config /tmp/sliver-op.cfg --python python3 --timeout 60000"
+      --port {port} --host 127.0.0.1 --outputTransport streamableHttp
+
+  # Metasploit: exploitation, not C2. msfrpcd gets a password generated on the
+  # shard and written to disk, so no credential lives in this manifest.
+  - name: metasploit
+    enabled: false
+    transport: http
+    setup: >-
+      curl -fsSL -o /tmp/msfinstall
+      https://raw.githubusercontent.com/rapid7/metasploit-omnibus/master/config/templates/metasploit-framework-wrappers/msfupdate.erb &&
+      chmod +x /tmp/msfinstall && sudo /tmp/msfinstall &&
+      git clone --depth 1 https://github.com/GH05TCREW/MetasploitMCP /tmp/msfmcp &&
+      pip install -q -r /tmp/msfmcp/requirements.txt &&
+      PW=$(openssl rand -hex 16) && printf '%s' "$PW" > /tmp/msf.pass &&
+      (setsid msfrpcd -P "$PW" -S -a 127.0.0.1 -p 55553 > /tmp/msfrpcd.log 2>&1 &) &&
+      sleep 10 &&
+      python3 -c "import socket;socket.create_connection(('127.0.0.1',55553),1)"
+    cmd: >-
+      env MSF_SERVER=127.0.0.1 MSF_PORT=55553 MSF_SSL=false
+      MSF_PASSWORD=$(cat /tmp/msf.pass)
+      python3 /tmp/msfmcp/MetasploitMCP.py --transport http --host 127.0.0.1 --port {port}

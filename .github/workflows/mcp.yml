@@ -31,7 +31,7 @@ permissions:
 concurrency:
   # One group per shard: shards run in parallel, two runs of the same shard do not.
   group: mcp-fleet-${{ inputs.shard || 'default' }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   fleet:
