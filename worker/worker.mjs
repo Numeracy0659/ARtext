@@ -1,5 +1,14 @@
 const ALLOW = ["instabox.tech", "hf.space", "all-hands.dev", "workers.dev", "trycloudflare.com"];
 const FLEET_KEY = "fleet:host";
+// One job cannot carry thirty servers well, so a job may claim a named shard and
+// own its tunnel. /s/<shard>/f/<path> routes to that shard; /f/<path> stays on
+// the default lease so existing endpoints keep working.
+const SHARD_RE = /^[a-z0-9_-]{1,32}$/;
+const leaseKey = (shard) => (shard ? `${FLEET_KEY}:${shard}` : FLEET_KEY);
+const splitShard = (u) => {
+  const m = u.pathname.match(/^\/s\/([^/]+)(\/.*)$/);
+  return m ? { shard: m[1].toLowerCase(), path: m[2] } : { shard: "", path: u.pathname };
+};
 const RETRY_STATUS = new Set([520, 521, 522, 523, 530]);
 const FLEET_TTL = 900; // 15m: the job heartbeats every 5m, so a dead job expires fast
 
@@ -88,13 +97,16 @@ async function proxy(req, host, path, viaAuth, fleetToken) {
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    const split = splitShard(url);
+    const shard = (url.searchParams.get("shard") || split.shard).toLowerCase();
+    const routePath = split.path;
 
     // Browsers (MCP Inspector among them) send a preflight without credentials,
     // and it must be answered before the auth check or the real request never goes.
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
 
-    if (url.pathname === "/health") {
-      const fleet = env.FLEET ? await env.FLEET.get(FLEET_KEY) : null;
+    if (routePath === "/health") {
+      const fleet = env.FLEET ? await env.FLEET.get(leaseKey(shard)) : null;
       const out = {
         ok: true,
         service: "mmcp",
@@ -105,6 +117,7 @@ export default {
         fleet_online: !!fleet,
         fleet_bound: !!env.FLEET,
       };
+      if (shard) out.shard = shard;
       if (fleet && url.searchParams.get("probe")) {
         try {
           const r = await fetch(`https://${fleet}/health`, {
@@ -126,19 +139,23 @@ export default {
         usage: "https://<worker>/p/<upstream-host>/<path>  |  https://<worker>/f/<path>",
         allow: ALLOW,
         auth: "Authorization: Bearer <PROXY_KEY>",
-        endpoints: { direct: "/p/<upstream-host>/<path>", fleet: "/f/<path>" },
+        endpoints: {
+          direct: "/p/<upstream-host>/<path>",
+          fleet: "/f/<path>",
+          shard: "/s/<shard>/f/<path>",
+        },
         health: "/health",
       });
     }
 
     const a = await authState(req, env);
 
-    if (url.pathname.startsWith("/f/")) {
+    if (routePath.startsWith("/f/")) {
       if (!a.ok) return json({ ok: false, error: "unauthorized", hint: "X-Proxy-Key: <key>" }, 401);
       if (!env.FLEET) return json({ ok: false, error: "kv not bound" }, 500);
 
       // POST /f/_register {"host":"xxx.trycloudflare.com"} -> repoints every /f/* path
-      if (url.pathname === "/f/_register" && req.method === "POST") {
+      if (routePath === "/f/_register" && req.method === "POST") {
         let body;
         try {
           body = await req.json();
@@ -149,29 +166,48 @@ export default {
         if (!host || !hostAllowed(host) || host.includes("/")) {
           return json({ ok: false, error: "host not allowed", host }, 403);
         }
-        await env.FLEET.put(FLEET_KEY, host, { expirationTtl: FLEET_TTL });
-        return json({ ok: true, host, ttl: FLEET_TTL });
+        const want = String((body && body.shard) || shard || "").toLowerCase();
+        if (want && !SHARD_RE.test(want)) {
+          return json({ ok: false, error: "bad shard name", shard: want }, 400);
+        }
+        await env.FLEET.put(leaseKey(want), host, { expirationTtl: FLEET_TTL });
+        return json({ ok: true, host, shard: want || null, ttl: FLEET_TTL });
       }
 
-      if (url.pathname === "/f/_unregister") {
+      if (routePath === "/f/_unregister") {
         // Only the job that owns the lease may clear it: a cancelled job whose
         // cleanup lands after a newer job registered must not take it down.
         let mine = null;
-        try { mine = (await req.clone().json()).host || null; } catch (_) {}
-        const held = await env.FLEET.get(FLEET_KEY);
+        let want = shard;
+        try {
+          const b = await req.clone().json();
+          mine = (b && b.host) || null;
+          want = String((b && b.shard) || shard || "").toLowerCase();
+        } catch (_) {}
+        const held = await env.FLEET.get(leaseKey(want));
         if (held && mine && held !== mine) {
           return json({ ok: true, cleared: false, reason: "lease belongs to another job" });
         }
-        await env.FLEET.delete(FLEET_KEY);
-        return json({ ok: true, cleared: true });
+        await env.FLEET.delete(leaseKey(want));
+        return json({ ok: true, cleared: true, shard: want || null });
       }
 
-      const host = await env.FLEET.get(FLEET_KEY);
-      if (!host) return json({ ok: false, error: "fleet offline" }, 503);
-      return proxy(req, host, "/" + url.pathname.slice(3) + url.search, a.viaAuth, env.PROXY_KEY);
+      const host = await env.FLEET.get(leaseKey(shard));
+      if (!host) return json({ ok: false, error: "fleet offline", shard: shard || null }, 503);
+      return proxy(req, host, "/" + routePath.slice(3) + url.search, a.viaAuth, env.PROXY_KEY);
     }
 
-    if (!url.pathname.startsWith("/p/")) {
+    if (routePath === "/shards") {
+      if (!a.ok) return json({ ok: false, error: "unauthorized" }, 401);
+      const out = {};
+      const listed = await env.FLEET.list({ prefix: `${FLEET_KEY}:` });
+      for (const k of listed.keys) out[k.name.slice(FLEET_KEY.length + 1)] = await env.FLEET.get(k.name);
+      const base = await env.FLEET.get(FLEET_KEY);
+      if (base) out[""] = base;
+      return json({ ok: true, shards: out });
+    }
+
+    if (!routePath.startsWith("/p/")) {
       return json({ ok: false, error: "unknown route", usage: "/p/<host>/<path>  |  /f/<path>" }, 404);
     }
     if (!a.ok) return json({ ok: false, error: "unauthorized", hint: "X-Proxy-Key: <key>" }, 401);

@@ -10,6 +10,11 @@ WORKER="${WORKER:?WORKER required}"
 PROXY_KEY="${PROXY_KEY:?PROXY_KEY required}"
 MINUTES="${MINUTES:-120}"
 ONLY="${ONLY:-}"
+# A named shard owns its own tunnel and lease; several shards run side by side.
+SHARD="${SHARD:-}"
+PREFIX="/f"
+WORKER_BASE="$WORKER"
+if [ -n "$SHARD" ]; then PREFIX="/s/$SHARD/f"; WORKER_BASE="$WORKER/s/$SHARD"; fi
 LOG=/tmp/fleet
 mkdir -p "$LOG" /tmp/fleet-fs
 
@@ -20,7 +25,7 @@ CADDY_PID=""
 cleanup() {
   echo "--- cleanup ---"
   curl -s -X POST -H "X-Proxy-Key: $PROXY_KEY" -H 'content-type: application/json' \
-    -d "{\"host\":\"$HOST\"}" "$WORKER/f/_unregister" >/dev/null 2>&1 || true
+    -d "{\"host\":\"$HOST\",\"shard\":\"$SHARD\"}" "$WORKER$PREFIX/_unregister" >/dev/null 2>&1 || true
   [ -n "$TUNNEL_PID" ] && kill "$TUNNEL_PID" 2>/dev/null || true
   [ -n "$CADDY_PID" ] && kill "$CADDY_PID" 2>/dev/null || true
   pkill -f "fleet/fleet.py" 2>/dev/null || true
@@ -29,7 +34,7 @@ trap cleanup EXIT INT TERM
 
 register() {
   curl -fsS -X POST -H "X-Proxy-Key: $PROXY_KEY" -H 'content-type: application/json' \
-    -d "{\"host\":\"$HOST\"}" "$WORKER/f/_register" >/dev/null
+    -d "{\"host\":\"$HOST\",\"shard\":\"$SHARD\"}" "$WORKER$PREFIX/_register" >/dev/null
 }
 
 resolves() {
@@ -109,13 +114,13 @@ start_tunnel || { echo "no tunnel URL"; tail -30 "$LOG/tunnel.log"; exit 1; }
 echo "--- verifying through the worker (tunnel DNS can lag at first) ---"
 for _ in $(seq 1 24); do
   code=$(curl -s -o /dev/null -w "%{http_code}" -H "X-Proxy-Key: $PROXY_KEY" \
-    -H "User-Agent: fleet-run/1.0" "$WORKER/f/health" || true)
-  [ "$code" = "200" ] && { echo "verified: /f/health -> 200"; break; }
-  echo "  /f/health -> $code, retrying"
+    -H "User-Agent: fleet-run/1.0" "$WORKER$PREFIX/health" || true)
+  [ "$code" = "200" ] && { echo "verified: $PREFIX/health -> 200"; break; }
+  echo "  $PREFIX/health -> $code, retrying"
   sleep 5
 done
 
-python3 fleet/doctor.py --worker "$WORKER" --key "$PROXY_KEY" \
+python3 fleet/doctor.py --worker "$WORKER_BASE" --key "$PROXY_KEY" \
   --manifest fleet/servers.yaml --only "$ONLY"
 
 END=$((SECONDS + MINUTES * 60))

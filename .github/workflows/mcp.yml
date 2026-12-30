@@ -12,6 +12,9 @@ on:
       only:
         description: "comma-separated subset of manifest names (blank = all enabled)"
         default: ""
+      shard:
+        description: "shard name; empty = the default lease. Each shard runs its own job and tunnel"
+        default: ""
       debug_logs:
         description: "print member stdout/stderr into the job log (leaks tool output - keep false)"
         default: "false"
@@ -26,7 +29,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: mcp-fleet
+  # One group per shard: shards run in parallel, two runs of the same shard do not.
+  group: mcp-fleet-${{ inputs.shard || 'default' }}
   cancel-in-progress: false
 
 jobs:
@@ -74,6 +78,7 @@ jobs:
           PROXY_KEY: ${{ secrets.MMCP_PROXY_KEY }}
           MINUTES: ${{ inputs.minutes }}
           ONLY: ${{ inputs.only }}
+          SHARD: ${{ inputs.shard }}
         run: bash fleet/run.sh
 
       # Member logs stay on the runner: they contain tool output (file contents,
@@ -105,9 +110,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ONLY: ${{ inputs.only }}
+          SHARD: ${{ inputs.shard }}
         run: |
           set -euo pipefail
-          body=$(python3 -c 'import json,os; print(json.dumps({"ref":"main","inputs":{"minutes":"350","only":os.environ.get("ONLY","")}}))')
+          body=$(python3 -c 'import json,os; print(json.dumps({"ref":"main","inputs":{"minutes":"350","only":os.environ.get("ONLY",""),"shard":os.environ.get("SHARD","")}}))')
           printf '%s' "$body" | gh api --input - -X POST \
             "repos/${{ github.repository }}/actions/workflows/mcp.yml/dispatches"
           echo "next run dispatched; this one will stop at MINUTES"
