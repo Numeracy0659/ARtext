@@ -126,6 +126,31 @@ tools/list, calls, progress) through whatever edge sits in front, and exits
 non-zero on the first failure, so it gates the workflow. A hand-rolled
 `tools/list` proves only that something answers.
 
+## Rotating the key
+
+The key lives in two places and they must change together: the Worker secret
+`PROXY_KEY` (what clients send) and the repo secret `MMCP_PROXY_KEY` (what Caddy
+requires and what the Worker forwards). Change only one and every request fails
+closed — `401` at the Worker, or `403` at Caddy.
+
+```bash
+KEY=$(python3 -c 'import secrets;print(secrets.token_hex(24))')
+# 1. Worker: what clients must present
+curl -X PUT "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/workers/scripts/mmcp/secrets" \
+  -H "Authorization: Bearer $CF_TOKEN" -H 'content-type: application/json' \
+  -d "{\"name\":\"PROXY_KEY\",\"text\":\"$KEY\",\"type\":\"secret_text\"}"
+# 2. CI: what the fleet and Caddy use
+gh secret set MMCP_PROXY_KEY --body "$KEY" --repo Numeracy0659/ARtext
+# 3. restart, because Caddy builds its gate from the environment at startup
+gh run cancel <current-run>; gh workflow run mcp.yml -f minutes=350
+```
+
+Expect about six minutes of failures between steps 1 and 3: the running job's
+Caddy still holds the old value. Clients use the new key immediately after.
+
+Neither value can be read back afterwards — GitHub and Cloudflare secrets are
+write-only. Store the key wherever you keep credentials when you generate it.
+
 ## Security model
 
 - Scope is the manifest. `nmap` will scan any host the runner can route to, and
