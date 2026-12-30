@@ -22,6 +22,12 @@ HOST=""
 TUNNEL_PID=""
 CADDY_PID=""
 
+# A cancelled job is often killed before its cleanup runs, leaving a lease that
+# points at a dead tunnel; clients would get 530. Clear this shard's lease at
+# startup so the gap reads as an honest 503 until the new tunnel is up.
+curl -s -X POST -H "X-Proxy-Key: $PROXY_KEY" -H 'content-type: application/json' \
+  -d "{\"host\":\"\",\"shard\":\"$SHARD\"}" "$WORKER$PREFIX/_unregister" >/dev/null 2>&1 || true
+
 cleanup() {
   echo "--- cleanup ---"
   curl -s -X POST -H "X-Proxy-Key: $PROXY_KEY" -H 'content-type: application/json' \
