@@ -104,8 +104,19 @@ servers:
   - name: lazyown
     enabled: false
     transport: http
-    setup: docker pull ghcr.io/grisuno/lazyown:latest
+    # The image must actually carry the MCP entry point; fail here rather than
+    # discovering it as an empty tool list later.
+    setup: >-
+      docker pull ghcr.io/grisuno/lazyown:latest &&
+      docker run --rm ghcr.io/grisuno/lazyown:latest
+      sh -lc 'test -n "$(find / -name lazyown_mcp.py 2>/dev/null | head -1)"'
+    # LazyOwn's MCP is SSE-only (--sse PORT, bound to loopback inside the
+    # container), so it runs on host networking and supergateway re-exports it as
+    # streamable HTTP. Its stdio mode is not used: the framework prints to stdout,
+    # which would corrupt the JSON-RPC stream.
     cmd: >-
-      supergateway --stdio 'docker run --rm -i -e PYTHONUNBUFFERED=1
-      ghcr.io/grisuno/lazyown:latest sh -lc "f=$(find / -maxdepth 4 -name lazyown_mcp.py 2>/dev/null | head -1); exec python3 $f"'
-      --port {port} --host 127.0.0.1 --outputTransport streamableHttp
+      (docker run --rm --network host -e PYTHONUNBUFFERED=1
+      ghcr.io/grisuno/lazyown:latest sh -lc 'f=$(find / -name lazyown_mcp.py 2>/dev/null | head -1); exec python3 "$f" --sse 8300' &)
+      ; for i in $(seq 1 60); do python3 -c "import socket;socket.create_connection(('127.0.0.1',8300),1)" 2>/dev/null && break; sleep 2; done
+      ; supergateway --sse http://127.0.0.1:8300/sse --outputTransport streamableHttp
+      --port {port} --host 127.0.0.1
