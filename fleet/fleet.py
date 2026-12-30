@@ -46,16 +46,37 @@ def main():
     base = int(manifest.get("port_base", 8100))
     only = [s.strip() for s in args.only.split(",") if s.strip()]
 
+    servers = manifest.get("servers", [])
+    selected = [s for s in servers if s.get("enabled", True)]
+    have = {s["name"] for s in selected}
+    # A member that is off by default still starts when named in --only, so a
+    # heavy toolchain can live in the manifest without joining every shard.
+    selected += [s for s in servers if s["name"] in only and s["name"] not in have]
+
     procs, state, failures = [], {}, []
-    for idx, spec in enumerate([s for s in manifest.get("servers", []) if s.get("enabled", True)]):
+    for idx, spec in enumerate(selected):
         name = spec["name"]
         if only and name not in only:
             continue
         port = base + idx
+        env = dict(os.environ)
+        env.update({k: str(v) for k, v in (spec.get("env") or {}).items()})
+        if spec.get("setup"):
+            print(f"setup  {name:<12} installing", flush=True)
+            slog = os.path.join(args.log, name + "-setup.log")
+            with open(slog, "wb") as sf:
+                rc = subprocess.call(spec["setup"], shell=True, stdout=sf,
+                                     stderr=subprocess.STDOUT, env=env)
+            if rc != 0:
+                print(f"setup  {name:<12} FAILED rc={rc}", flush=True)
+                print(open(slog, errors="ignore").read()[-3000:], flush=True)
+                open(os.path.join(args.log, "failed"), "w").close()
+                sys.exit(1)
+            print(f"setup  {name:<12} done", flush=True)
         cmd = spec["cmd"].replace("{port}", str(port))
         logf = open(os.path.join(args.log, name + ".log"), "wb")
         proc = subprocess.Popen(cmd, shell=True, stdout=logf, stderr=subprocess.STDOUT,
-                                start_new_session=True)
+                                start_new_session=True, env=env)
         procs.append((name, proc))
         state[name] = {"port": port, "pid": proc.pid, "cmd": cmd, "log": logf.name}
         print(f"start  {name:<12} :{port}  pid {proc.pid}", flush=True)

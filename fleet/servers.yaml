@@ -76,3 +76,35 @@ servers:
     transport: http
     health: /health
     cmd: python3 fleet/smoke_server.py --port {port}
+
+  # --- red-team toolchain (off by default; start with --only) ---
+
+  # NetExec: AD/network execution. Scope and mode are enforced inside the server
+  # (NXC_SCOPE fails closed), and every command lands in an audit log.
+  - name: netexec
+    enabled: false
+    transport: http
+    pkg: netexec-mcp
+    setup: >-
+      python3 -m pip install -q --user pipx uv &&
+      python3 -m pipx ensurepath &&
+      "$HOME/.local/bin/pipx" install "git+https://github.com/Pennyw0rth/NetExec" &&
+      "$HOME/.local/bin/uv" tool install netexec-mcp
+    env:
+      NXC_SCOPE: "127.0.0.1"
+      NXC_MODE: "recon"
+      NXC_AUDIT_LOG: "/tmp/fleet/netexec-audit.jsonl"
+    cmd: >-
+      supergateway --stdio "$HOME/.local/bin/netexec-mcp"
+      --port {port} --host 127.0.0.1 --outputTransport streamableHttp
+
+  # LazyOwn: multi-operator C2 with its own scope guard and approval gates. Its
+  # image ships the whole toolchain, so the MCP runs from the published build.
+  - name: lazyown
+    enabled: false
+    transport: http
+    setup: docker pull ghcr.io/grisuno/lazyown:latest
+    cmd: >-
+      supergateway --stdio 'docker run --rm -i -e PYTHONUNBUFFERED=1
+      ghcr.io/grisuno/lazyown:latest sh -lc "f=$(find / -maxdepth 4 -name lazyown_mcp.py 2>/dev/null | head -1); exec python3 $f"'
+      --port {port} --host 127.0.0.1 --outputTransport streamableHttp

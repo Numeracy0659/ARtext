@@ -32,7 +32,11 @@ def main():
         lines += [f"\t@fleet header X-Fleet-Auth {token}",
                   "\thandle @fleet {"]
     lines += ["\t\thandle /health {", '\t\t\trespond "ok" 200', "\t\t}"]
-    for idx, spec in enumerate([s for s in manifest.get("servers", []) if s.get("enabled", True)]):
+    servers = manifest.get("servers", [])
+    selected = [s for s in servers if s.get("enabled", True)]
+    have = {s["name"] for s in selected}
+    selected += [s for s in servers if s["name"] in only and s["name"] not in have]
+    for idx, spec in enumerate(selected):
         if only and spec["name"] not in only:
             continue
         port = base + idx
