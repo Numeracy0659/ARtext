@@ -13,8 +13,11 @@ import urllib.request
 
 try:  # mcp >= 2 renamed FastMCP to MCPServer
     from mcp.server.mcpserver import MCPServer
+    from mcp.server.transport_security import TransportSecuritySettings
 except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP as MCPServer
+
+    TransportSecuritySettings = None
 
 
 def build(upstream: str) -> MCPServer:
@@ -80,8 +83,24 @@ def main() -> None:
     ap.add_argument("--upstream", default="http://127.0.0.1:31337")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8200)
+    # The SDK rejects requests whose Host is not allowlisted (421). The Worker
+    # hostname is stable, so it is named explicitly and rebinding protection
+    # stays on rather than being disabled.
+    ap.add_argument("--allowed-host", action="append", default=None,
+                    help="Host header value to accept (repeatable)")
     args = ap.parse_args()
-    build(args.upstream).run(transport="streamable-http", host=args.host, port=args.port)
+    hosts = args.allowed_host or [
+        "mmcp.second-brain-minop1098.workers.dev",
+        "127.0.0.1:*",
+        "localhost:*",
+    ]
+    security = None
+    if TransportSecuritySettings is not None:
+        security = TransportSecuritySettings(allowed_hosts=hosts)
+    build(args.upstream).run(
+        transport="streamable-http", host=args.host, port=args.port,
+        **({"transport_security": security} if security else {}),
+    )
 
 
 if __name__ == "__main__":
