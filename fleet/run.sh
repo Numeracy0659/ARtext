@@ -44,6 +44,14 @@ resolves() {
 # A quick tunnel can register successfully and still be assigned a hostname that
 # is NXDOMAIN for minutes or forever (cloudflared#1835); registering that name is
 # what produces 530/1016 at the edge. Only publish a name that actually resolves.
+# A quick tunnel can hold a name in DNS while its connection is dead (Cloudflare
+# answers 530). Advertising such a host sends every client into an error, so a
+# tunnel is only registered once it has actually answered through Caddy.
+serves() {
+  [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 \
+      -H "X-Fleet-Auth: $PROXY_KEY" "https://$1/health")" = "200" ]
+}
+
 start_tunnel() {
   local attempt
   for attempt in 1 2 3; do
@@ -57,12 +65,15 @@ start_tunnel() {
       sleep 1
     done
     if [ -z "$HOST" ]; then
-      echo "tunnel: no hostname assigned (attempt $attempt)"
+      grep -qiE "429|too many requests" "$LOG/tunnel.log" 2>/dev/null \
+        && echo "tunnel: quick tunnels rate-limited, backing off" \
+        || echo "tunnel: no hostname assigned (attempt $attempt)"
     else
       echo "tunnel: $HOST assigned (attempt $attempt)"
       for _ in $(seq 1 60); do
-        if resolves "$HOST"; then
-          echo "tunnel: $HOST resolves in DNS"
+        kill -0 "$TUNNEL_PID" 2>/dev/null || { echo "tunnel: cloudflared exited"; break; }
+        if resolves "$HOST" && serves "$HOST"; then
+          echo "tunnel: $HOST resolves and serves"
           register
           return 0
         fi
@@ -72,7 +83,7 @@ start_tunnel() {
     fi
     kill "$TUNNEL_PID" 2>/dev/null || true
     wait "$TUNNEL_PID" 2>/dev/null || true
-    sleep 10
+    sleep 30
   done
   return 1
 }
@@ -123,10 +134,10 @@ while [ "$SECONDS" -lt "$END" ]; do
     echo "watchdog: tunnel died, restarting"
     start_tunnel || echo "watchdog: tunnel restart failed, will retry"
   elif [ $((TICK % 10)) -eq 0 ]; then
-    if resolves "$HOST"; then
+    if serves "$HOST"; then
       register && echo "heartbeat: alias refreshed for $HOST" || echo "heartbeat: refresh failed"
     else
-      echo "watchdog: $HOST stopped resolving, replacing the tunnel"
+      echo "watchdog: $HOST not serving, replacing the tunnel"
       kill "$TUNNEL_PID" 2>/dev/null || true
     fi
   fi
