@@ -31,11 +31,15 @@ Check these before changing anything. Breaking one usually shows up as a silent
    If the alias is `503` while the job is alive, the heartbeat is the first
    suspect. A lease also outlives a cancelled job, so `fleet_online` alone does
    not mean reachable: use `/health?probe=1`.
-7. Runs chain through the hand-off step, which needs `permissions: actions: write`
+7. Each job may claim a `shard`: its own KV lease (`fleet:host:<shard>`), its own
+   tunnel, its own concurrency group, and endpoints under `/s/<shard>/f/*`. Use
+   shards to carry more members than one job should, and to contain failures.
+   `GET /shards` lists live leases.
+8. Runs chain through the hand-off step, which needs `permissions: actions: write`
    and the repository variable `FLEET_KEEPALIVE=on`. A cancelled run deliberately
    does not hand off. Without the variable the fleet is on-demand only, and the
    endpoint answers `503` once the last run's lease expires.
-8. Caddy admits only requests carrying `X-Fleet-Auth`, which the Worker sets
+9. Caddy admits only requests carrying `X-Fleet-Auth`, which the Worker sets
    from `PROXY_KEY`. The tunnel hostname is public, so a Caddyfile built
    without `FLEET_TOKEN` is an unauthenticated way in. Check it with a direct
    request: `403` is correct.

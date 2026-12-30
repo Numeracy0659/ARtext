@@ -85,7 +85,30 @@ Python servers are bridged from stdio by `supergateway --outputTransport
 streamableHttp`. Always pass `--host 127.0.0.1`: supergateway binds all
 interfaces by default.
 
-### Keeping it up
+### Shards
+
+One job carrying thirty servers is one slow start and one blast radius. A job can
+instead claim a named shard, which gives it its own tunnel, its own lease and its
+own keepalive chain:
+
+```bash
+gh workflow run mcp.yml -f shard=a -f only=core,nmap -f minutes=350
+gh workflow run mcp.yml -f shard=b -f only=fs,mem,fetch,think -f minutes=350
+```
+
+Shards run in parallel (the concurrency group is per shard), so their tunnels and
+startups do not queue behind each other. Endpoints carry the shard:
+
+```
+https://<worker>/s/<shard>/f/<member>/mcp
+https://<worker>/s/<shard>/f/health
+```
+
+`/f/<member>/mcp` keeps using the default shard, so a single-job fleet needs no
+shard name. `GET /shards` lists which shards currently hold a lease. Roughly
+eight to twelve members per shard keeps startup short and a failure contained.
+
+## Keeping it up
 
 By default a run lives as long as its `minutes` input and then stops. To keep the
 fleet up without dispatching by hand, set the repository variable

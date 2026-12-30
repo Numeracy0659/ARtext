@@ -49,12 +49,20 @@ resolves() {
 # A quick tunnel can register successfully and still be assigned a hostname that
 # is NXDOMAIN for minutes or forever (cloudflared#1835); registering that name is
 # what produces 530/1016 at the edge. Only publish a name that actually resolves.
-# A quick tunnel can hold a name in DNS while its connection is dead (Cloudflare
-# answers 530). Advertising such a host sends every client into an error, so a
-# tunnel is only registered once it has actually answered through Caddy.
-serves() {
-  [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 \
-      -H "X-Fleet-Auth: $PROXY_KEY" "https://$1/health")" = "200" ]
+# A quick tunnel can hold a name in DNS while its connection is dead, and
+# Cloudflare then answers 530. The runner's own resolver also lags the edge, so
+# neither DNS nor a local probe tells us what a client will get: only the Worker
+# can, because it resolves the name the way clients do. Registration is therefore
+# provisional and kept only if the Worker's probe reports reachable.
+worker_reaches() {
+  curl -s --max-time 12 -H "X-Proxy-Key: $PROXY_KEY" \
+    "$WORKER$PREFIX/health?probe=1" 2>/dev/null | grep -q '"fleet_reachable":true'
+}
+
+unregister_own() {
+  curl -s -X POST -H "X-Proxy-Key: $PROXY_KEY" -H 'content-type: application/json' \
+    -d "{\"host\":\"$HOST\",\"shard\":\"$SHARD\"}" \
+    "$WORKER$PREFIX/_unregister" >/dev/null 2>&1 || true
 }
 
 start_tunnel() {
@@ -75,16 +83,17 @@ start_tunnel() {
         || echo "tunnel: no hostname assigned (attempt $attempt)"
     else
       echo "tunnel: $HOST assigned (attempt $attempt)"
+      register || true
       for _ in $(seq 1 60); do
         kill -0 "$TUNNEL_PID" 2>/dev/null || { echo "tunnel: cloudflared exited"; break; }
-        if resolves "$HOST" && serves "$HOST"; then
-          echo "tunnel: $HOST resolves and serves"
-          register
+        if worker_reaches; then
+          echo "tunnel: $HOST reachable through the worker"
           return 0
         fi
         sleep 5
       done
-      echo "tunnel: $HOST never resolved, discarding it for a fresh name"
+      unregister_own
+      echo "tunnel: $HOST never became reachable, discarding it for a fresh name"
     fi
     kill "$TUNNEL_PID" 2>/dev/null || true
     wait "$TUNNEL_PID" 2>/dev/null || true
@@ -125,6 +134,7 @@ python3 fleet/doctor.py --worker "$WORKER_BASE" --key "$PROXY_KEY" \
 
 END=$((SECONDS + MINUTES * 60))
 TICK=0
+MISSES=0
 while [ "$SECONDS" -lt "$END" ]; do
   sleep 30
   TICK=$((TICK + 1))
@@ -139,11 +149,17 @@ while [ "$SECONDS" -lt "$END" ]; do
     echo "watchdog: tunnel died, restarting"
     start_tunnel || echo "watchdog: tunnel restart failed, will retry"
   elif [ $((TICK % 10)) -eq 0 ]; then
-    if serves "$HOST"; then
+    if worker_reaches; then
+      MISSES=0
       register && echo "heartbeat: alias refreshed for $HOST" || echo "heartbeat: refresh failed"
     else
-      echo "watchdog: $HOST not serving, replacing the tunnel"
-      kill "$TUNNEL_PID" 2>/dev/null || true
+      MISSES=$((MISSES + 1))
+      echo "watchdog: $HOST unreachable through the worker ($MISSES)"
+      if [ "$MISSES" -ge 3 ]; then
+        echo "watchdog: replacing the tunnel"
+        MISSES=0
+        kill "$TUNNEL_PID" 2>/dev/null || true
+      fi
     fi
   fi
 done
