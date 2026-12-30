@@ -104,30 +104,19 @@ servers:
   - name: lazyown
     enabled: false
     transport: http
-    # The image must actually carry the MCP entry point; fail here rather than
-    # discovering it as an empty tool list later.
+    timeout: 300
     setup: >-
       docker pull ghcr.io/grisuno/lazyown:latest &&
-      docker run --rm ghcr.io/grisuno/lazyown:latest
-      sh -lc 'find / -name lazyown_mcp.py 2>/dev/null | head -1' > /tmp/lazyown.path &&
+      docker run --rm --entrypoint sh ghcr.io/grisuno/lazyown:latest
+      -lc 'find / -path "*/skills/lazyown_mcp.py" 2>/dev/null | head -1' > /tmp/lazyown.path &&
       test -s /tmp/lazyown.path
-    # LazyOwn's MCP is SSE-only (--sse PORT, bound to loopback inside the
-    # container), so it runs on host networking and supergateway re-exports it as
-    # streamable HTTP. Its stdio mode is not used: the framework prints to stdout,
-    # which would corrupt the JSON-RPC stream.
-    timeout: 300
+    # LazyOwn's MCP is stdio only (skills/lazyown_mcp.py); passing a transport
+    # flag starts its interactive TUI instead, which then dies on a closed
+    # stdin. supergateway carries stdio out as streamable HTTP.
     cmd: >-
-      (docker run --rm --network host --entrypoint python3 -e PYTHONUNBUFFERED=1
-      ghcr.io/grisuno/lazyown:latest "$(cat /tmp/lazyown.path)" --sse 8300 > /tmp/lazyown.log 2>&1 &)
-      ; up=0; for i in $(seq 1 90); do python3 -c "import socket;socket.create_connection(('127.0.0.1',8300),1)" 2>/dev/null && { up=1; break; }; sleep 2; done
-      ; if [ "$up" != 1 ]; then echo "lazyown SSE never opened; container log:"; tail -40 /tmp/lazyown.log; exit 1; fi
-      ; supergateway --sse http://127.0.0.1:8300/sse --outputTransport streamableHttp
-      --port {port} --host 127.0.0.1
-
-  # Sliver: the MCP is a gRPC client, so the shard runs a headless teamserver and
-  # generates its own operator config. Implants cannot call back to a runner, so
-  # this is a real control plane (sessions, payload generation, armory) and not a
-  # beacon endpoint.
+      supergateway
+      --stdio "docker run --rm -i --network host --entrypoint python3 -e PYTHONUNBUFFERED=1 ghcr.io/grisuno/lazyown:latest $(cat /tmp/lazyown.path)"
+      --outputTransport streamableHttp --port {port} --host 127.0.0.1
   - name: sliver
     enabled: false
     transport: http
