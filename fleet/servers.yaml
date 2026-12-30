@@ -189,3 +189,25 @@ servers:
       (cd /tmp/nimplant && setsid python3 nimplant.py server > /tmp/nimplant-server.log 2>&1 &)
       ; for i in $(seq 1 45); do python3 -c "import socket;socket.create_connection(('127.0.0.1',31337),1)" 2>/dev/null && break; sleep 2; done
       ; python3 fleet/nimplant_mcp.py --upstream http://127.0.0.1:31337 --port {port}
+
+  # Mythic: the MCP is a Go service that speaks streamable HTTP at /mcp, so it
+  # needs no bridge. Credentials come from Mythic's own .env on the shard; the
+  # admin account is created by the installer, so nothing is baked in here.
+  - name: mythic
+    enabled: false
+    transport: http
+    timeout: 900
+    setup: >-
+      git clone --depth 1 https://github.com/its-a-feature/Mythic /tmp/Mythic &&
+      cd /tmp/Mythic && sudo make &&
+      sudo ./mythic-cli start &&
+      for i in $(seq 1 120); do curl -sk -o /dev/null https://127.0.0.1:7443/ && break; sleep 5; done &&
+      grep -E '^MYTHIC_ADMIN_(USER|PASSWORD)=' /tmp/Mythic/.env > /tmp/mythic.creds &&
+      git clone --depth 1 https://github.com/nbaertsch/Mythic-MCP /tmp/MythicMCP &&
+      cd /tmp/MythicMCP && go build -o /tmp/mythic-mcp ./cmd/mythic-mcp
+    cmd: >-
+      env MYTHIC_URL=https://127.0.0.1:7443 MYTHIC_SKIP_TLS_VERIFY=true
+      MYTHIC_USERNAME=$(grep '^MYTHIC_ADMIN_USER=' /tmp/mythic.creds | cut -d= -f2-)
+      MYTHIC_PASSWORD=$(grep '^MYTHIC_ADMIN_PASSWORD=' /tmp/mythic.creds | cut -d= -f2-)
+      MCP_TRANSPORT=http MCP_HTTP_ADDR=127.0.0.1:{port}
+      /tmp/mythic-mcp
