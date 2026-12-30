@@ -85,17 +85,18 @@ servers:
     enabled: false
     transport: http
     pkg: netexec-mcp
+    # uv installs into ~/.local/bin, which is already on PATH; pipx would write
+    # to /opt/pipx on a hosted runner, which the job user does not own.
     setup: >-
-      python3 -m pip install -q --user pipx uv &&
-      python3 -m pipx ensurepath &&
-      "$HOME/.local/bin/pipx" install "git+https://github.com/Pennyw0rth/NetExec" &&
+      python3 -m pip install -q --user uv &&
+      "$HOME/.local/bin/uv" tool install "git+https://github.com/Pennyw0rth/NetExec" &&
       "$HOME/.local/bin/uv" tool install netexec-mcp
     env:
       NXC_SCOPE: "127.0.0.1"
       NXC_MODE: "recon"
       NXC_AUDIT_LOG: "/tmp/fleet/netexec-audit.jsonl"
     cmd: >-
-      supergateway --stdio "$HOME/.local/bin/netexec-mcp"
+      supergateway --stdio "netexec-mcp"
       --port {port} --host 127.0.0.1 --outputTransport streamableHttp
 
   # LazyOwn: multi-operator C2 with its own scope guard and approval gates. Its
