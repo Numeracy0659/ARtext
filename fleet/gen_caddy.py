@@ -44,6 +44,9 @@ def main():
             f"\t\thandle_path /{spec['name']}/* {{",
             f"\t\t\treverse_proxy 127.0.0.1:{port} {{",
             "\t\t\t\tflush_interval -1",
+            # The tunnel hostname changes every run and would otherwise reach the
+            # member as Host, which the MCP SDK rejects as a rebinding attempt.
+            f"\t\t\t\theader_up Host 127.0.0.1:{port}",
             "\t\t\t}",
             "\t\t}",
         ]
